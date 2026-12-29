@@ -21,7 +21,7 @@ $gameAssemblies = @(
     'com.rlabrecque.steamworks.net', 'UnityEngine', 'UnityEngine.CoreModule',
     'UnityEngine.IMGUIModule', 'UnityEngine.InputLegacyModule',
     'UnityEngine.TextRenderingModule', 'UnityEngine.UI', 'UnityEngine.UIModule',
-    'Unity.TextMeshPro', 'Rewired_Core'
+    'Unity.TextMeshPro', 'Rewired_Core', 'UnityEngine.AIModule'
 )
 $references = foreach ($name in $gameAssemblies) {
     "/reference:$(Join-Path $Managed "$name.dll")"

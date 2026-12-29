@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.UI;
 using ZP.Net;
 using Object = UnityEngine.Object;
@@ -88,10 +89,9 @@ namespace GameJam.MorePlayers
             var spread = new Transform[Plugin.Seats];
             for (int i = 0; i < spread.Length; i++)
             {
-                // Alternate sides of the original nine-metre line without extending past its ends.
+                // Keep the rear row on the original line, clear of both stairwell railings.
                 var center = Vector3.Lerp(start.position, end.position, (float)i / (Plugin.Seats - 1));
-                // Keep the original spawn height above the pavement, not the ground mesh height.
-                var target = center + side * (i % 2 == 0 ? .8f : -.8f);
+                var target = i % 2 == 0 ? center + side * .8f : center;
                 var extra = new GameObject("MorePlayersSpawn" + i).transform;
                 extra.SetParent(start.parent, false);
                 extra.SetPositionAndRotation(target, start.rotation);
@@ -100,6 +100,23 @@ namespace GameJam.MorePlayers
             __instance.SpawnPoints = spread;
             __instance.spawnPositionType = MinigameSpawnPositionType.Default;
             Debug.Log("[MorePlayers] Explosive Exchange: staggered 16 native spawn positions.");
+        }
+
+        // Portal landings re-enable navigation. An agent can end up in the lower stairwell
+        // before play starts, even when its assigned spawn is on the original line.
+        [HarmonyPrefix, HarmonyPatch(typeof(PassTheBombController), "StartMinigame")]
+        private static void CheckLandings(PassTheBombController __instance)
+        {
+            if (!IsTest || __instance.SpawnPoints.Length != Plugin.Seats) return;
+            foreach (var actor in __instance.players)
+            {
+                if (!actor.GamePlayer.IsAI) continue;
+                var expected = __instance.SpawnPoints[actor.GamePlayer.GlobalID].position;
+                if ((actor.transform.position - expected).sqrMagnitude < 1f) continue;
+                var agent = actor.GetComponent<NavMeshAgent>();
+                if (agent != null && agent.isActiveAndEnabled && agent.Warp(expected))
+                    Debug.Log("[MorePlayers] Restored bot landing " + actor.GamePlayer.GlobalID);
+            }
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(PassTheBombController), "SetBombTimers")]
@@ -123,11 +140,11 @@ namespace GameJam.MorePlayers
         private static void CaptureExtraPlayers(MinigameController __instance)
         {
             if (!(__instance is PassTheBombController) || !IsTest) return;
-            __instance.GetComponent<ExtraPortraits>().Capture();
+            __instance.GetComponent<ExtraPortraits>().Capture(8);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScore), "Initialize")]
-        private static void PortraitUVs(UIMinigameScore __instance, GamePlayer player, ref Rect[] ___m_portraitUVs)
+        private static void PortraitUVs(GamePlayer player, ref Rect[] ___m_portraitUVs)
         {
             if (!IsTest || !(GameManager.Minigame is PassTheBombController) || player.GlobalID < 8) return;
             if (___m_portraitUVs.Length == 8)
@@ -135,13 +152,15 @@ namespace GameJam.MorePlayers
                 Array.Resize(ref ___m_portraitUVs, Plugin.Seats);
                 Array.Copy(___m_portraitUVs, 0, ___m_portraitUVs, 8, 8);
             }
-            __instance.portraitAtlas2 = GameManager.Minigame.GetComponent<ExtraPortraits>().Atlas(player.GlobalID);
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameScore), "Start")]
-        private static void ScoreLayout(UIMinigameScore __instance)
+        private static void ScoreLayout(UIMinigameScore __instance, GamePlayer ___m_player)
         {
             if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            var portraits = GameManager.Minigame.GetComponent<ExtraPortraits>();
+            portraits.Capture(0);
+            __instance.portrait.texture = portraits.Atlas(___m_player.GlobalID);
             var group = __instance.GetComponentInParent<HorizontalLayoutGroup>();
             if (group == null) return;
             group.spacing = 5;
@@ -150,11 +169,11 @@ namespace GameJam.MorePlayers
         }
     }
 
-    // While the loading screen is visible the game's portrait camera is idle.
-    // Render the second group first, then give the eight native models back to the game.
+    // The native scene has two banks of four actors. Capture 9–16 while loading, then
+    // return the actors to 1–8 before the game's own score screen initializes.
     internal sealed class ExtraPortraits : MonoBehaviour
     {
-        private RenderTexture first, second;
+        private readonly RenderTexture[] atlases = new RenderTexture[4];
         private ScoreUIScene scene;
 
         internal void Prepare()
@@ -163,43 +182,47 @@ namespace GameJam.MorePlayers
             for (int i = 0; i < 8; i++) scene.playerAnimations[i].SetPlayer(i + 8);
         }
 
-        internal void Capture()
+        internal void Capture(int first)
         {
-            if (first != null) return;
-            var previous1 = scene.rt1;
-            var previous2 = scene.rt2;
-            var target = scene.cam.targetTexture;
-            var flags = scene.cam.clearFlags;
-            var color = scene.cam.backgroundColor;
-            first = new RenderTexture(previous1.width, previous1.height, 24, RenderTextureFormat.ARGB32);
-            second = new RenderTexture(previous2.width, previous2.height, 24, RenderTextureFormat.ARGB32);
+            if (atlases[first / 4] != null) return;
+            // Copy camera settings only. The original camera's post-processing can force alpha to one.
+            var camera = new GameObject("MorePlayers Score Camera").AddComponent<Camera>();
+            camera.CopyFrom(scene.cam);
+            camera.enabled = false;
+            camera.transform.SetPositionAndRotation(scene.cam.transform.position, scene.cam.transform.rotation);
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.clear;
+            camera.allowHDR = false;
+            camera.allowMSAA = false;
+            var active = new bool[8];
+            for (int i = 0; i < 8; i++) active[i] = scene.playerObjects[i].activeSelf;
             try
             {
-                scene.cam.clearFlags = CameraClearFlags.SolidColor;
-                scene.cam.backgroundColor = Color.clear;
-                // Render directly to keep transparent pixels outside the character silhouettes.
                 for (int group = 0; group < 2; group++)
                 {
+                    var source = group == 0 ? scene.rt1 : scene.rt2;
+                    var atlas = new RenderTexture(source.width, source.height, 24, RenderTextureFormat.ARGB32);
+                    atlases[first / 4 + group] = atlas;
                     for (int i = 0; i < 8; i++) scene.playerObjects[i].SetActive(i / 4 == group);
-                    scene.cam.targetTexture = group == 0 ? first : second;
-                    scene.cam.Render();
+                    camera.targetTexture = atlas;
+                    camera.Render();
                 }
             }
             finally
             {
-                scene.cam.clearFlags = flags;
-                scene.cam.backgroundColor = color;
-                scene.cam.targetTexture = target;
-                scene.Setup();
+                camera.targetTexture = null;
+                Object.Destroy(camera.gameObject);
+                if (first == 8) scene.Setup();
+                for (int i = 0; i < 8; i++) scene.playerObjects[i].SetActive(active[i]);
             }
         }
 
-        internal RenderTexture Atlas(int id) => id < 12 ? first : second;
+        internal RenderTexture Atlas(int id) => atlases[id / 4];
 
         private void OnDestroy()
         {
-            if (first != null) Object.Destroy(first);
-            if (second != null) Object.Destroy(second);
+            foreach (var atlas in atlases)
+                if (atlas != null) Object.Destroy(atlas);
         }
     }
 }

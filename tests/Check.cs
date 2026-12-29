@@ -155,7 +155,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 59 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 62 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Missing lobby patches");
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -337,6 +337,8 @@ namespace GameJam.MorePlayers
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
             var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
             board.Invoke(null, new object[] { true });
+            var inputType = AccessTools.Method(typeof(BoardUI), nameof(BoardUI.InputType));
+            Assert(inputType.Invoke(null, new object[] { null }).ToString() == "Mouse", "Direction choice before device input");
             foreach (var method in LobbyOnly.Targets())
                 Assert(LobbyOnly.Allow(method) == (method.Name == "BeginCountdown" || method.Name == "LoadLevel"), method.Name);
             var positions = Enumerable.Range(0, 16).Select(BoardNode.GetSharedNodeOffset).ToArray();

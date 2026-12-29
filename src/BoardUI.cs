@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection.Emit;
 using HarmonyLib;
+using Rewired;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -11,6 +13,33 @@ namespace GameJam.MorePlayers
     internal static class BoardUI
     {
         private static readonly Dictionary<UIPlayerName, Material> ExtraMasks = new Dictionary<UIPlayerName, Material>();
+
+        // The board can reach a fork before Rewired sees any device input. Both calls
+        // test for a joystick; use the game's mouse path until a device is active.
+        internal static ControllerType InputType(Controller controller) =>
+            Plugin.BoardTest && controller == null ? ControllerType.Mouse : controller.type;
+
+        [HarmonyTranspiler, HarmonyPatch(typeof(GameBoardController), "Update")]
+        private static IEnumerable<CodeInstruction> TurnInput(IEnumerable<CodeInstruction> instructions)
+            => GuardInput(instructions);
+
+        [HarmonyTranspiler, HarmonyPatch(typeof(GameBoardController), "CreateDirectionChoices")]
+        private static IEnumerable<CodeInstruction> GuardInput(IEnumerable<CodeInstruction> instructions)
+        {
+            var getter = AccessTools.PropertyGetter(typeof(Controller), "type");
+            int replaced = 0;
+            foreach (var instruction in instructions)
+            {
+                if (instruction.Calls(getter))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(BoardUI), nameof(InputType));
+                    ++replaced;
+                }
+                yield return instruction;
+            }
+            if (replaced != 1) throw new InvalidOperationException("Unexpected board controller input layout");
+        }
 
         // Each world-space name needs the same mask ID as its text shader (GlobalID + 1).
         [HarmonyPrefix, HarmonyPatch(typeof(UIPlayerName), "UpdateWorldSpaceMaterial")]
