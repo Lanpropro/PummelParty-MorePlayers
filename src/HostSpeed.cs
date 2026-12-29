@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Reflection.Emit;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -16,8 +18,9 @@ namespace GameJam.MorePlayers
         private static float hideHintAt;
         internal static float Selected => Rates[index];
 
-        internal static bool CanAccelerate(GameBoardState board, bool bot, BoardPlayerState state)
+        internal static bool CanAccelerate(GameBoardState board, bool bot, BoardPlayerState state, bool challenge = false)
         {
+            if (challenge) return false;
             if (board == GameBoardState.SpawnGoal || board == GameBoardState.PrePlayTurns) return true;
             if (board != GameBoardState.PlayTurns) return false;
             return bot || state == BoardPlayerState.Idle || state == BoardPlayerState.Moving ||
@@ -26,6 +29,37 @@ namespace GameJam.MorePlayers
         }
 
         private static string Label => "棋盘倍速 " + Selected.ToString("0.#") + "×   F6 -   F7 +   F5 重置";
+
+        [HarmonyPrefix, HarmonyPatch(typeof(GameBoardController), "SetState")]
+        private static void RestoreBeforePhase(GameBoardState new_state)
+        {
+            if (applied > 1f && Plugin.BoardTest && !CanAccelerate(new_state, true, BoardPlayerState.Idle))
+                Apply(1f);
+        }
+
+        // A movement-to-input transition can still have the previous frame's scaled delta.
+        // Clamp only the turn countdown. Leave native pause, slow motion and movement intact.
+        internal static float DecisionDelta(float scaled, float real) => Mathf.Min(scaled, real);
+
+        private static float TurnDelta()
+        {
+            float dt = Time.deltaTime;
+            return Plugin.BoardTest && index > 0 ? DecisionDelta(dt, Time.unscaledDeltaTime) : dt;
+        }
+
+        [HarmonyTranspiler, HarmonyPatch(typeof(BoardPlayer), "Update")]
+        private static IEnumerable<CodeInstruction> TurnClock(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var timer = AccessTools.Field(typeof(BoardPlayer), "m_turnTimeTaken");
+            int store = code.FindIndex(i => i.StoresField(timer));
+            if (store < 3 || !code[store - 3].LoadsField(timer) ||
+                !code[store - 2].Calls(AccessTools.PropertyGetter(typeof(Time), "deltaTime")) ||
+                code[store - 1].opcode != OpCodes.Add)
+                throw new System.InvalidOperationException("Unexpected board countdown");
+            code[store - 2].operand = AccessTools.Method(typeof(HostSpeed), nameof(TurnDelta));
+            return code;
+        }
 
         // SetState can expose input to other scripts before this frame's LateUpdate.
         [HarmonyPrefix, HarmonyPatch(typeof(BoardPlayer), "SetState")]
@@ -95,7 +129,8 @@ namespace GameJam.MorePlayers
             {
                 var current = board.CurPlayer;
                 fast = CanAccelerate(board.BoardState, current != null && current.GamePlayer.IsAI,
-                    current != null ? current.PlayerState : BoardPlayerState.Idle);
+                    current != null ? current.PlayerState : BoardPlayerState.Idle,
+                    current != null && current.EquippedItem != null && current.EquippedItem is ChallengeItem);
             }
             Apply(fast ? Selected : 1f);
         }

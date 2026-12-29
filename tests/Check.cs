@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 108 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 110 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -363,13 +363,22 @@ namespace GameJam.MorePlayers
             board.Invoke(null, new object[] { true });
             UnityEngine.Time.timeScale = 1f;
             foreach (var next in new[] { BoardPlayerState.GetTurnInput, BoardPlayerState.WaitingIntersection,
-                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.MakingInteractionChoice })
+                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.ViewingMap, BoardPlayerState.MakingInteractionChoice })
             {
                 apply.Invoke(null, new object[] { 3f });
                 beforeInput.Invoke(null, new object[] { player, BoardPlayerState.Moving });
                 Assert(UnityEngine.Time.timeScale == 3f, "Movement must retain speed");
                 beforeInput.Invoke(null, new object[] { player, next });
                 Assert(UnityEngine.Time.timeScale == 1f, "Must restore before first input frame: " + next);
+            }
+            var beforePhase = AccessTools.Method(typeof(HostSpeed), "RestoreBeforePhase");
+            foreach (GameBoardState phase in Enum.GetValues(typeof(GameBoardState)))
+            {
+                apply.Invoke(null, new object[] { 3f });
+                beforePhase.Invoke(null, new object[] { phase });
+                bool movement = phase == GameBoardState.PlayTurns || phase == GameBoardState.SpawnGoal ||
+                    phase == GameBoardState.PrePlayTurns;
+                Assert(UnityEngine.Time.timeScale == (movement ? 3f : 1f), "Phase boundary " + phase);
             }
             UnityEngine.Time.timeScale = 0f;
             apply.Invoke(null, new object[] { 3f });
@@ -482,6 +491,10 @@ namespace GameJam.MorePlayers
                     current = next;
                 }
             }
+            Assert(!HostSpeed.CanAccelerate(GameBoardState.PlayTurns, true, BoardPlayerState.ItemUsing, true),
+                "An AI challenge has human participants");
+            Assert(HostSpeed.DecisionDelta(.06f, .02f) == .02f && HostSpeed.DecisionDelta(0f, .02f) == 0f &&
+                HostSpeed.DecisionDelta(.01f, .02f) == .01f, "Decision time excludes acceleration, keeps pause and slow motion");
             Assert(HostSpeed.Selected == 1f, "Default speed");
             foreach (var phase in new[] { GameBoardState.SpawnGoal, GameBoardState.PrePlayTurns })
                 Assert(HostSpeed.CanAccelerate(phase, false, BoardPlayerState.Idle), "Board transition " + phase);
@@ -489,7 +502,7 @@ namespace GameJam.MorePlayers
                 BoardPlayerState.MoveOffset, BoardPlayerState.MoveTeleport })
                 Assert(HostSpeed.CanAccelerate(GameBoardState.PlayTurns, false, state), "Travel " + state);
             foreach (var state in new[] { BoardPlayerState.GetTurnInput, BoardPlayerState.WaitingIntersection,
-                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.MakingInteractionChoice })
+                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.ViewingMap, BoardPlayerState.MakingInteractionChoice })
             {
                 Assert(!HostSpeed.CanAccelerate(GameBoardState.PlayTurns, false, state), "Human decision " + state);
                 Assert(HostSpeed.CanAccelerate(GameBoardState.PlayTurns, true, state), "Bot turn " + state);
