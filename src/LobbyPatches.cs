@@ -140,12 +140,24 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(Lobby), "OnDestroy")]
-        private static void Destroyed() => Plugin.End();
+        private static void Destroyed()
+        {
+            if (!Plugin.BoardTest) Plugin.End();
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "Start")]
+        private static void ReturnToMenu()
+        {
+            if (Plugin.BoardTest) Plugin.End();
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(PlatformAchievementManager), "TriggerAchievement")]
+        private static bool Achievement() => !Plugin.BoardTest;
 
         [HarmonyPostfix, HarmonyPatch(typeof(NetSystem), "IsServerFull")]
         private static void Full(ref bool __result)
         {
-            if (Plugin.Active && NetSystem.PlayerCount >= Plugin.Seats) __result = true;
+            if (Plugin.BoardTest || (Plugin.Active && NetSystem.PlayerCount >= Plugin.Seats)) __result = true;
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
@@ -153,8 +165,16 @@ namespace GameJam.MorePlayers
         {
             if (!Plugin.Active) return true;
             if (Plugin.HostPending || Plugin.Closing) return false;
+            if (Plugin.BoardTest)
+            {
+                if (buttonEvent != MainMenuButtonEventType.CancelStartGameCountdown) return false;
+                Plugin.CancelBoard();
+                return true;
+            }
             switch (buttonEvent)
             {
+                case MainMenuButtonEventType.StartGame:
+                    return Plugin.StartBoard();
                 case MainMenuButtonEventType.LeaveMultiplayerLobby:
                 case MainMenuButtonEventType.InviteFriends:
                 case MainMenuButtonEventType.OpenFriendListDialog:
@@ -171,10 +191,21 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "Update")]
-        private static bool Tick(Lobby __instance, bool ___dirty, bool[] ___localPlayerInSlot)
+        private static bool Tick(Lobby __instance, bool ___dirty, bool[] ___localPlayerInSlot,
+            ref bool ___level_load_waiting, float ___level_load_time, string ___level_to_load)
         {
             if (!Plugin.Active) return true;
             if (Plugin.Closing || NetSystem.MyPlayer == null) return false;
+            if (Plugin.BoardTest)
+            {
+                if (___level_load_waiting && UnityEngine.Time.time > ___level_load_time)
+                {
+                    ___level_load_waiting = false;
+                    NativeLobby.Restore();
+                    NetGameServer.LoadLevel(___level_to_load);
+                }
+                return false;
+            }
             if (!Plugin.HasTestSlots(__instance) || ___localPlayerInSlot.Length != Plugin.Seats)
             {
                 if (!Plugin.HostPending)
@@ -197,7 +228,7 @@ namespace GameJam.MorePlayers
     [HarmonyPatch]
     internal static class LobbyOnly
     {
-        // Bot requests from other clients stay disabled, as do saves and countdowns.
+        // Guest bot requests and save transfers stay disabled during the board test.
         [HarmonyTargetMethods]
         internal static IEnumerable<MethodBase> Targets()
         {
@@ -209,7 +240,12 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPrefix]
-        internal static bool Allow() => !Plugin.Active;
+        internal static bool Allow(MethodBase __originalMethod = null)
+        {
+            if (!Plugin.Active) return true;
+            if (!Plugin.BoardTest || __originalMethod == null) return false;
+            return __originalMethod.Name == "BeginCountdown" || __originalMethod.Name == "LoadLevel";
+        }
     }
 
     [HarmonyPatch]

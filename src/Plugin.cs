@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.1.2.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,11 +17,12 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.1.2";
+        internal const string Version = "0.2.0";
         internal const int Seats = 16;
         internal const string ModuleId = "65bdd8de-5f7d-4c84-bd9b-6046ac3587e2";
         internal const string Tag = "-GJLobby-";
         internal static bool Active { get; private set; }
+        internal static bool BoardTest { get; private set; }
         internal static bool HostPending;
         internal static bool AwaitingLateResult;
         internal static bool Closing;
@@ -112,6 +113,8 @@ namespace GameJam.MorePlayers
         internal static void End()
         {
             if (!Active) return;
+            BoardSupport.RestoreStats();
+            BoardTest = false;
             NativeLobby.Restore();
             GameManager.LobbyMaxPlayers = oldLobby;
             NetSystem.MaxPlayers = oldSeats;
@@ -143,6 +146,41 @@ namespace GameJam.MorePlayers
             for (int i = 0; i < Seats; i++)
                 if (lobby.SlotStatus(i) && !lobby.SlotIsAI(i) && lobby.SlotOwner(i) == NetSystem.MyPlayer.UserID) return i;
             return -1;
+        }
+
+        internal static bool SoloHostWithBots(MultiplayerLobbyController lobby)
+        {
+            if (!Active || BoardTest || HostPending || Closing || !NetSystem.IsServer ||
+                NetSystem.PlayerCount != 1 || NetSystem.MyPlayer == null || ReferenceEquals(lobby, null) ||
+                !HasTestSlots(lobby) || MySeat(lobby) != 0 || !lobby.SlotsFull()) return false;
+            for (int i = 1; i < Seats; ++i)
+                if (!lobby.SlotIsAI(i)) return false;
+            return true;
+        }
+
+        internal static bool StartBoard()
+        {
+            var lobby = GameManager.LobbyController;
+            if (!SoloHostWithBots(lobby) || !lobby.UIController.MultiplayerLobbyWindow.Visible ||
+                GameManager.PlayerCount != Seats || GameManager.TurnSaveToLoad != null ||
+                GameManager.partyGameMode != PartyGameMode.BoardGame ||
+                GameManager.CurMap == null || GameManager.CurMap.isWorkshop || !GameManager.PlayingSoloMode ||
+                !SteamManager.Initialized || GameManager.CurrentLobby == 0) return false;
+            var id = (CSteamID)GameManager.CurrentLobby;
+            if (SteamMatchmaking.GetNumLobbyMembers(id) != 1 || !SteamMatchmaking.SetLobbyJoinable(id, false))
+                return false;
+            BoardTest = true;
+            GameManager.SelectPossibleMinigamesThisGame();
+            instance.Logger.LogInfo("Board test: host + 15 bots on " + GameManager.CurMap.sceneName);
+            return true;
+        }
+
+        internal static void CancelBoard()
+        {
+            if (!BoardTest) return;
+            BoardTest = false;
+            if (SteamManager.Initialized && GameManager.CurrentLobby != 0)
+                SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, true);
         }
 
         internal static void LogLobby(MultiplayerLobbyController lobby)

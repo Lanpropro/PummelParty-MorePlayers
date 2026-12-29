@@ -11,17 +11,14 @@ namespace GameJam.MorePlayers
     [HarmonyPatch]
     internal static class NativeLobby
     {
-        private const int PageSize = 8;
+        private const int NativeBotNames = 8;
         private static readonly FieldInfo RoomType = AccessTools.Field(typeof(UIController), "m_lobbyTypeDropdown");
         private static readonly FieldInfo Tabs = AccessTools.Field(typeof(UIController), "lobbyOptionTabs");
         private static readonly FieldInfo OptionText = AccessTools.Field(typeof(LobbyOptionTab), "m_text");
         private static readonly TMP_Dropdown.OptionData Friends = new TMP_Dropdown.OptionData("仅限好友 · 16人");
         private static readonly TMP_Dropdown.OptionData Invite = new TMP_Dropdown.OptionData("仅限邀请 · 16人");
         private static UIController ui;
-        private static LobbyOptionTab pager;
         private static BasicButtonBase loadSave;
-        private static int offset;
-        private static int previousSeat = -1;
 
         internal static void ConfigureRoomTypes(UIController controller)
         {
@@ -63,63 +60,29 @@ namespace GameJam.MorePlayers
                     slot.gameObject.SetActive(true);
                     slot.Set8PlayerSlots(true);
                 }
+                LobbyLayout.Create(ui);
                 ui.DisableMainMenuUI();
                 loadSave = (BasicButtonBase)AccessTools.Field(typeof(UIController), "lobbyLoadSaveBtn").GetValue(ui);
                 foreach (var tab in (LobbyOptionTab[])Tabs.GetValue(ui))
                 {
                     tab.SetOption(lobby.GetLobbyOption(tab.lobbyOption));
-                    if (tab.lobbyOption == LobbyOption.MaxPlayers) pager = tab;
+                    if (tab.lobbyOption == LobbyOption.MaxPlayers) ((TMP_Text)OptionText.GetValue(tab)).text = "16";
                 }
                 ulong map = lobby.GetLobbyOption(LobbyOption.Map);
                 ui.SetLobbyOption(LobbyOption.Map, map < 1024 ? map : 0);
                 ui.SetLobbyOption(LobbyOption.GameMode, 0);
-                ShowPage(lobby, 0);
+                ui.SetLobbyOption(LobbyOption.TeamMode, 0);
+                foreach (var option in new[] { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength })
+                    ui.SetLobbyOption(option, lobby.GetLobbyOption(option));
+                lobby.UpdateAddAIButton();
             }
             // The game's delayed opening animation enables Load again after setup.
             if (loadSave != null && loadSave.CurState == ButtonState.Enabled) loadSave.SetState(ButtonState.Disabled);
-            int seat = Plugin.MySeat(lobby);
-            if (seat >= 0 && previousSeat != seat && seat / PageSize != offset / PageSize)
-                ShowPage(lobby, seat / PageSize * PageSize);
-            previousSeat = seat;
-            if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.PageDown))
-                ShowPage(lobby, PageSize - offset);
+            LobbyLayout.Focus(ui, Plugin.MySeat(lobby));
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(LobbyOptionTab), "IncrementOption")]
-        private static bool ChangePage(LobbyOptionTab __instance)
-        {
-            if (!Plugin.Active) return true;
-            if (ui != null && __instance == pager) ShowPage(GameManager.LobbyController, PageSize - offset);
-            return false;
-        }
-
-        // The native menu locks all lobby options for guests after its opening animation.
-        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "DisableMainMenuUI")]
-        private static void KeepGuestPager()
-        {
-            if (Plugin.Active && pager != null) pager.SetInteractable(true);
-        }
-
-        private static void ShowPage(Lobby lobby, int first)
-        {
-            offset = first;
-            for (int i = 0; i < PageSize; i++)
-            {
-                var slot = ui.lobby_slots[i];
-                slot.Reset();
-                slot.slot_index = i + offset;
-            }
-            pager.SetInteractable(true);
-            ((TMP_Text)OptionText.GetValue(pager)).text = offset == 0 ? "16 (1/2)" : "16 (2/2)";
-            lobby.UpdateAddAIButton();
-        }
-
-        // Only the view is paged. Native lobby buttons use the actual seat ID.
-        [HarmonyPrefix, HarmonyPatch(typeof(MultiplayerLobbyScene), "SetSlotBackgroundColor")]
-        private static void Background(ref int slotIndex)
-        {
-            if (Plugin.Active && slotIndex >= PageSize) slotIndex -= PageSize;
-        }
+        private static bool SettingsLocked() => !Plugin.Active;
 
         [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "UpdateLobbyUI")]
         private static bool Refresh(Lobby __instance, IPlatformUser[] ___slot_user,
@@ -128,10 +91,9 @@ namespace GameJam.MorePlayers
             if (!Plugin.Active) return true;
             if (ui == null || Plugin.Closing || NetSystem.MyPlayer == null) return false;
             var lobby = __instance;
-            for (int i = 0; i < PageSize; i++)
+            for (int s = 0; s < Plugin.Seats; s++)
             {
-                int s = offset + i;
-                var slot = ui.lobby_slots[i];
+                var slot = ui.lobby_slots[s];
                 slot.SetSlotStatus(lobby.SlotStatus(s), lobby.GetSlotName(s), ___slot_user[s], lobby.SlotOwner(s),
                     (byte)lobby.SlotColorId(s), (byte)lobby.SlotSkinId(s), ___slot_hat[s], lobby.SlotCapeId(s),
                     ___slot_team[s], lobby.SlotLocalID(s), lobby.SlotIsAI(s), Plugin.Ready(lobby, s), lobby.BotDifficulty(s));
@@ -142,7 +104,7 @@ namespace GameJam.MorePlayers
                 bool present = i < NetSystem.PlayerCount;
                 ui.connection_slots[i].SetStatus(present, present ? NetSystem.GetPlayerAtIndex(i).Name : "");
             }
-            ui.SetStartGameButtonState(ButtonState.Disabled);
+            ui.SetStartGameButtonState(Plugin.SoloHostWithBots(lobby) ? ButtonState.Enabled : ButtonState.Disabled);
             ui.SetMinigameSettingsButtonState(ButtonState.Disabled);
             ui.SetInviteButtonState(Plugin.HostPending ? ButtonState.Disabled : ButtonState.Enabled);
             ui.SetAddAIButtonState(NetSystem.IsServer && !lobby.SlotsFull() ? ButtonState.Enabled : ButtonState.Disabled);
@@ -168,29 +130,24 @@ namespace GameJam.MorePlayers
         private static void BotAdded(Lobby __instance, int __state)
         {
             if (!Plugin.Active || __state < 0 || !__instance.SlotIsAI(__state)) return;
-            if (__state >= PageSize)
+            if (__state >= NativeBotNames)
             {
                 // The game has only eight bot names. Reuse native localized names with a seat suffix.
-                int other = __state - PageSize;
+                int other = __state - NativeBotNames;
                 string name = __instance.GetSlotName(__instance.SlotIsAI(other) ? other : __state);
                 __instance.SetSlotName((short)__state, name + $" {__state + 1:00}");
             }
-            int first = __state / PageSize * PageSize;
-            if (ui != null && first != offset) ShowPage(__instance, first);
         }
 
         internal static void Restore()
         {
+            LobbyLayout.Restore(ui);
             if (ui != null)
             {
-                for (int i = 0; i < ui.lobby_slots.Length; i++) ui.lobby_slots[i].slot_index = i;
                 foreach (var tab in (LobbyOptionTab[])Tabs.GetValue(ui)) tab.SetInteractable(true);
             }
             ui = null;
-            pager = null;
             loadSave = null;
-            offset = 0;
-            previousSeat = -1;
         }
     }
 }

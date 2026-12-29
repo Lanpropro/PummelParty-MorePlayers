@@ -20,6 +20,8 @@ namespace GameJam.MorePlayers
             AppDomain.CurrentDomain.AssemblyResolve += (_, args) =>
             {
                 var name = new AssemblyName(args.Name).Name + ".dll";
+                var cached = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.FullName == args.Name);
+                if (cached != null) return cached;
                 foreach (var dir in paths)
                 {
                     var file = Path.Combine(dir, name);
@@ -27,6 +29,7 @@ namespace GameJam.MorePlayers
                     if (name == "Assembly-CSharp.dll") return game ?? (game = Fixture(file));
                     if (name.StartsWith("UnityEngine.", StringComparison.Ordinal) && name.EndsWith("Module.dll", StringComparison.Ordinal))
                         return EngineFixture(file);
+                    if (name.StartsWith("Unity", StringComparison.Ordinal)) return Assembly.Load(File.ReadAllBytes(file));
                     return Assembly.LoadFrom(file);
                 }
                 return null;
@@ -152,7 +155,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 37 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 59 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Missing lobby patches");
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 TestCapacity(active);
@@ -299,9 +302,32 @@ namespace GameJam.MorePlayers
             player.UserID = owners[0];
             for (int i = 0; i < 16; ++i) lobby.AddAI();
             Assert(lobby.GetActiveCount() == 16 && Plugin.MySeat(lobby) == 0, "Fill with bots");
+            for (int self = 0; self < 16; ++self)
+            {
+                var cells = Enumerable.Range(0, 16).Select(i => LobbyLayout.GridIndex(i, self)).ToArray();
+                Assert(cells[self] == -1 && cells.OrderBy(n => n).SequenceEqual(Enumerable.Range(-1, 16)),
+                    "Missing or duplicate card for local seat " + self);
+            }
+            System.Console.WriteLine("PASS local focus and 5x3 lobby grid for each of 16 seats");
+            AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
+            Assert(Plugin.SoloHostWithBots(lobby), "Full AI room should allow board test");
+            AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 2);
+            Assert(!Plugin.SoloHostWithBots(lobby), "Guest connection must block board test");
+            AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
+            var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
+            board.Invoke(null, new object[] { true });
+            foreach (var method in LobbyOnly.Targets())
+                Assert(LobbyOnly.Allow(method) == (method.Name == "BeginCountdown" || method.Name == "LoadLevel"), method.Name);
+            var positions = Enumerable.Range(0, 16).Select(BoardNode.GetSharedNodeOffset).ToArray();
+            for (int i = 0; i < 16; i++)
+                for (int j = 0; j < i; j++)
+                    Assert((positions[i] - positions[j]).sqrMagnitude > 1f, "Overlapping board positions");
+            board.Invoke(null, new object[] { false });
+            System.Console.WriteLine("PASS AI-only start gate, board guards, 16 distinct node positions");
             for (int i = 1; i < 16; ++i)
                 Assert(lobby.SlotIsAI(i) && !string.IsNullOrEmpty(lobby.GetSlotName(i)), "Bot " + i);
             lobby.LeaveSlot(0);
+            Assert(!Plugin.SoloHostWithBots(lobby), "Vacant host seat must block board test");
             Assert(Plugin.MySeat(lobby) == -1 && lobby.GetActiveCount() == 15, "Wrong bot ownership");
             lobby.RPCRequestSlot(player, 0, "Host", -1);
             for (short i = 1; i < 16; ++i) lobby.LeaveSlot(i);
