@@ -11,6 +11,7 @@ namespace GameJam.MorePlayers
         private AsyncOperationHandle<Sprite> sprite;
         private Image arrow;
         private CharacterBase actor;
+        private Camera uiCamera;
         private float elapsed;
         private const float Duration = 2.2f;
 
@@ -19,6 +20,9 @@ namespace GameJam.MorePlayers
         internal static void Follow(CharacterBase local)
         {
             var cue = Create(GameManager.UIController.MinigameUIRoot, 64f);
+            var canvas = cue.GetComponentInParent<Canvas>();
+            if (canvas != null && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                cue.uiCamera = canvas.rootCanvas.worldCamera;
             cue.actor = local;
         }
 
@@ -69,8 +73,6 @@ namespace GameJam.MorePlayers
             var camera = actor.GetNameTagCamera();
             if (camera == null) return false;
             var screen = camera.WorldToScreenPoint(actor.GetPlayerPosition() + actor.GetPlayerNameTagWorldOffset());
-            var canvas = GameManager.UIController.Canvas;
-            var uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
             if (screen.z <= 0 || !RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 (RectTransform)transform.parent, screen, uiCamera, out var point)) return false;
             transform.localPosition = point + Vector2.up * 58f;
