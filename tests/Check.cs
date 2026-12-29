@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 80 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 81 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -175,6 +175,7 @@ namespace GameJam.MorePlayers
                 Assert(patches.Contains(AccessTools.Method(typeof(ResultSceenScene), "SetResults_Player")) &&
                     patches.Contains(AccessTools.Method(typeof(UnlocksManager), "AddMinigameWin")), "Result hooks");
                 TestBoardPages();
+                TestScoreRows();
                 TestRules();
                 TestSpeedTransition();
                 TestResults();
@@ -242,6 +243,33 @@ namespace GameJam.MorePlayers
             System.Console.WriteLine("PASS 9-16 player pages, rank swap, manual return and 2-4 team score layout");
         }
 
+        static void TestScoreRows()
+        {
+            Assert(ScoreRows.LabelColor(UnityEngine.Color.black).grayscale > .59f, "Dark labels remain legible");
+            Assert(ScoreRows.LabelColor(UnityEngine.Color.yellow) == UnityEngine.Color.yellow, "Bright labels unchanged");
+            int cases = 0;
+            for (int n = 9; n <= 16; ++n)
+            for (int a = 1; a < n; ++a)
+            for (int b = 1; b <= n - a; ++b)
+            for (int c = Math.Min(1, n - a - b); c <= n - a - b; ++c)
+            {
+                var sizes = new[] { a, b, c, n - a - b - c }.Where(k => k > 0).ToArray();
+                int mask = ScoreRows.TopMask(sizes);
+                int top = 0, total = 0;
+                for (int i = 0; i < sizes.Length; ++i)
+                {
+                    if (mask == 0) top += ScoreRows.UpperMembers(sizes[i], total);
+                    else if ((mask & (1 << i)) != 0) top += sizes[i];
+                    total += sizes[i];
+                }
+                Assert(top <= 8 && top >= n - 8, "Team row overflow");
+                cases++;
+            }
+            Assert(ScoreRows.TopMask(new[] { 4, 3, 5, 4 }) == 9, "Keep teams together when possible");
+            Assert(ScoreRows.TopMask(new[] { 15, 1 }) == 0, "Split an oversized team");
+            System.Console.WriteLine("PASS two portrait rows for " + cases + " team distributions");
+        }
+
         static void TestRules()
         {
             for (int max = 2; max <= 4; max++)
@@ -277,16 +305,28 @@ namespace GameJam.MorePlayers
         {
             var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
             var size = AccessTools.PropertySetter(typeof(Plugin), "MatchSize");
-            var native = new[] { new UnityEngine.Vector3(-910, -210, 0), new UnityEngine.Vector3(-650, -210, 0) };
             foreach (int n in Enumerable.Range(8, 9).Concat(new[] { 8 }))
             {
                 size.Invoke(null, new object[] { n > 8 ? n : 0 });
                 board.Invoke(null, new object[] { n > 8 });
                 Assert(Results.Slots() == n, "Turn order capacity");
-                var row = Results.Row(native, n);
-                Assert(row.Length == n && row[0].x == -row[n - 1].x, "Centered results row");
-                for (int i = 1; i < n; ++i)
-                    Assert(row[i].x - row[i - 1].x == 260 && row[i].y == -210, "Card spacing");
+                if (n > 8)
+                {
+                    foreach (bool teams in new[] { false, true })
+                    {
+                        var rows = Enumerable.Range(0, n).Select(i => Results.Feet(n, i, teams, 210)).GroupBy(v => v.y).ToArray();
+                        Assert(rows.Length == 2 && rows[0].Count() == (n + 1) / 2 && rows[1].Count() == n / 2,
+                            "Two balanced rows for " + n);
+                        Assert(rows[0].Key - rows[1].Key >= 300, "Vertical room for results");
+                        foreach (var row in rows)
+                        {
+                            Assert(row.Count() <= 8 && row.First().x == -row.Last().x, "Centered row");
+                            var entries = row.ToArray();
+                            for (int i = 1; i < entries.Length; ++i)
+                                Assert(entries[i].x - entries[i - 1].x == 210, "Rank order and spacing");
+                        }
+                    }
+                }
                 var players = Enumerable.Range(0, n).Select(i => new GamePlayer {
                     GlobalID = (short)(i == n - 1 ? 15 : i), MinigameScore = i
                 }).ToList();
@@ -306,12 +346,6 @@ namespace GameJam.MorePlayers
             GameManager.TeamMode = 1;
             size.Invoke(null, new object[] { 16 });
             board.Invoke(null, new object[] { true });
-            for (int count = 1; count <= 15; ++count)
-            {
-                int width = count;
-                Results.TeamWidth(ref width);
-                Assert(width == Math.Max(3, count), "Room for team rewards");
-            }
             for (int teams = 2; teams <= 4; teams++)
             {
                 // No cosmetic database in the fixture. Use native membership and scoring with one large team.
@@ -333,11 +367,8 @@ namespace GameJam.MorePlayers
             AccessTools.Field(typeof(GameManager), "m_players").SetValue(null, null);
             GameManager.TeamMode = 0;
             board.Invoke(null, new object[] { false });
-            int originalWidth = 1;
-            Results.TeamWidth(ref originalWidth);
-            Assert(originalWidth == 1, "Keep original team width when inactive");
             size.Invoke(null, new object[] { 0 });
-            System.Console.WriteLine("PASS result layout, turn order capacity, 8-16 player rewards, ties and 2-4 team rewards");
+            System.Console.WriteLine("PASS two result rows, turn order capacity, 8-16 player rewards, ties and 2-4 team rewards");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

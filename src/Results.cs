@@ -13,14 +13,25 @@ namespace GameJam.MorePlayers
     {
         internal static int Slots() => Plugin.BoardTest ? Plugin.MatchSize : 8;
 
-        // Both the camera and the UI use a single centred, evenly spaced row.
-        internal static Vector3[] Row(Vector3[] original, int count)
+        // Coordinates are in the 1080-unit canvas used by the native result camera.
+        // Use display order, not placement: ties must still have separate columns.
+        internal static Vector2 Feet(int count, int index, bool teams, float pitch)
         {
-            var result = new Vector3[count];
-            float step = original[1].x - original[0].x;
-            for (int i = 0; i < count; i++)
-                result[i] = new Vector3((i - (count - 1) * .5f) * step, original[0].y, original[0].z);
-            return result;
+            int first = (count + 1) / 2;
+            bool upper = index < first;
+            int length = upper ? first : count - first;
+            int column = upper ? index : index - first;
+            return new Vector2((column - .5f * (length - 1)) * pitch,
+                teams ? (upper ? 120f : -200f) : (upper ? 138f : -242f));
+        }
+
+        private static float Pitch => Mathf.Min(210f, 1010f * Screen.width / Screen.height / ((Plugin.MatchSize + 1) / 2));
+
+        private static void Place(RectTransform rect, Vector2 center, float scale)
+        {
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+            rect.anchoredPosition = center;
+            rect.localScale = new Vector3(scale, scale, 1f);
         }
 
         // Keep native tie handling. Places below eighth also receive zero keys.
@@ -42,7 +53,7 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(ResultSceenScene), "SetResults_Player")]
-        private static void Stage(ref ScoreScreenPlayer[] ___m_resultPlayerObjects, ref float[] ___m_cameraZoom,
+        private static void Stage(Camera ___m_camera, ref ScoreScreenPlayer[] ___m_resultPlayerObjects, ref float[] ___m_cameraZoom,
             ref float[] ___m_cameraYPosition, ref PlayerResultPositions[] ___m_resultPositions)
         {
             if (!Plugin.BoardTest) return;
@@ -51,9 +62,22 @@ namespace GameJam.MorePlayers
             Array.Resize(ref ___m_cameraZoom, n);
             Array.Resize(ref ___m_cameraYPosition, n);
             Array.Resize(ref ___m_resultPositions, n);
-            ___m_cameraZoom[n - 1] = ___m_cameraZoom[7] * n / 8f;
+            float zoom = ___m_cameraZoom[7] * (GameManager.PlayingTeamMode ? 2.12f : 2.08f);
+            ___m_cameraZoom[n - 1] = zoom;
             ___m_cameraYPosition[n - 1] = ___m_cameraYPosition[7];
-            ___m_resultPositions[n - 1] = new PlayerResultPositions { positions = Row(___m_resultPositions[7].positions, n) };
+            ___m_camera.orthographicSize = zoom;
+            ___m_camera.transform.localPosition = Vector3.up * ___m_cameraYPosition[n - 1];
+            var parent = ___m_resultPlayerObjects[0].transform.parent;
+            var template = ___m_resultPositions[7].positions[0];
+            float depth = ___m_camera.WorldToViewportPoint(parent.TransformPoint(template)).z;
+            var positions = new Vector3[n];
+            for (int i = 0; i < n; ++i)
+            {
+                var feet = Feet(n, i, GameManager.PlayingTeamMode, Pitch);
+                var viewport = new Vector3(.5f + feet.x / (1080f * ___m_camera.aspect), .5f + feet.y / 1080f, depth);
+                positions[i] = parent.InverseTransformPoint(___m_camera.ViewportToWorldPoint(viewport));
+            }
+            ___m_resultPositions[n - 1] = new PlayerResultPositions { positions = positions };
         }
 
         // The reset loop and both solo/team turn rolls use 8. Keep rolls positive
@@ -80,22 +104,79 @@ namespace GameJam.MorePlayers
         {
             if (!Plugin.BoardTest) return;
             int n = Plugin.MatchSize;
-            int columns = n;
-            if (GameManager.PlayingTeamMode)
-            {
-                columns = 0;
-                foreach (var team in GameManager.GetActiveTeams())
-                    columns += TeamColumns(team.GetTeamMemberCount());
-            }
-            float ratio = 8f / columns;
             Array.Resize(ref __instance.offsetScale, n);
-            var native = __instance.offsetScale[7];
-            __instance.offsetScale[n - 1] = new ResultUIOffsetScale { offset = native.offset * ratio, scale = native.scale * ratio };
+            __instance.offsetScale[n - 1] = new ResultUIOffsetScale { offset = Vector2.zero, scale = Vector3.one };
             if (GameManager.PlayingTeamMode) return;
             Expand(ref ___m_playerResultsUI, n);
             Array.Resize(ref __instance.placement_positions, n);
-            __instance.placement_positions[n - 1] = new PlacementPos { pos = Row(__instance.placement_positions[7].pos, n) };
-            __instance.placement_delay *= ratio;
+            var cards = new Vector3[n];
+            float pitch = Pitch;
+            for (int i = 0; i < n; i++) cards[i] = Feet(n, i, false, pitch) + Vector2.down * 100f;
+            __instance.placement_positions[n - 1] = new PlacementPos { pos = cards };
+            __instance.placement_delay *= 8f / n;
+        }
+
+        // Only rearrange the visuals. SetupUI assigns items, keys and placements once.
+        [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameResultScreen), "SetupUI")]
+        private static void Arrange(TextMeshProUGUI ___m_winnerText, RectTransform ___m_placementContainer,
+            RectTransform ___m_teamPlacementContainer, UnityEngine.UI.HorizontalLayoutGroup ___m_teamPlacementContainerLayoutGroup,
+            UIMinigameResultsPlayerResult[] ___m_playerResultsUI, UIMinigameResultsTeamResult[] ___m_teamResultsUI)
+        {
+            if (!Plugin.BoardTest) return;
+            int n = Plugin.MatchSize;
+            float pitch = Pitch;
+            float scale = pitch / 270f;
+            // The title's entrance animation owns its local scale.
+            Place(___m_winnerText.rectTransform, new Vector2(0, 402), 1f);
+            ___m_winnerText.fontSize *= .82f;
+            if (GameManager.PlayingSoloMode)
+            {
+                Place(___m_placementContainer, Vector2.zero, 1);
+                for (int i = 0; i < n; ++i)
+                {
+                    var card = (RectTransform)___m_playerResultsUI[i].transform;
+                    Place(card, card.anchoredPosition, scale * .82f);
+                    BrightenName(___m_playerResultsUI[i]);
+                }
+                return;
+            }
+
+            // Keep a single native reward strip per team, even when its players span rows.
+            var root = ___m_teamPlacementContainer;
+            ___m_teamPlacementContainerLayoutGroup.enabled = false;
+            Place(root, Vector2.zero, 1);
+            var teams = GameManager.GetMinigameResults().teams;
+            int slot = 0;
+            float groupPitch = Mathf.Min(500f, 1010f * Screen.width / Screen.height / teams.Count);
+            for (int t = 0; t < teams.Count; ++t)
+            {
+                var team = ___m_teamResultsUI[t];
+                var members = (UIMinigameResultsTeamPlayerResult[])AccessTools.Field(
+                    typeof(UIMinigameResultsTeamResult), "m_playerUIs").GetValue(team);
+                for (int i = 0; i < teams[t].GetTeamMemberCount(); ++i)
+                {
+                    var member = (RectTransform)members[i].transform;
+                    BrightenName(members[i]);
+                    member.SetParent(root, false);
+                    Place(member, Feet(n, slot++, true, pitch) + Vector2.down * 66f, scale);
+                }
+                var strip = (RectTransform)team.transform;
+                BrightenName(team);
+                strip.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 790f);
+                Place(strip, new Vector2((t - (teams.Count - 1) * .5f) * groupPitch, -346f), groupPitch / 825f);
+            }
+        }
+
+        private static void BrightenName(Component card)
+        {
+            var name = (TMP_Text)AccessTools.Field(card.GetType(), "m_nameText").GetValue(card);
+            name.color = ScoreRows.LabelColor(name.color);
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultScreen), "SetWinnerText")]
+        private static void WinnerColor(ref Color winnerNameColor)
+        {
+            if (Plugin.BoardTest) winnerNameColor = ScoreRows.LabelColor(winnerNameColor);
         }
 
         // Awake collects all animators, so insert additional members before that.
@@ -108,15 +189,6 @@ namespace GameJam.MorePlayers
             foreach (var team in GameManager.GetActiveTeams())
                 max = Math.Max(max, team.GetTeamMemberCount());
             Expand(ref ___m_playerUIs, max);
-        }
-
-        // Leave space for the name in the centre and both native rewards on the right.
-        internal static int TeamColumns(int members) => Math.Max(3, members);
-
-        [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultsTeamResult), "SetSize")]
-        internal static void TeamWidth(ref int players)
-        {
-            if (Plugin.BoardTest) players = TeamColumns(players);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultsPlayerResult), "SetPlacement")]

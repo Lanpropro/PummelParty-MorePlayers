@@ -155,27 +155,15 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameScore), "Start")]
-        private static void ScoreLayout(UIMinigameScore __instance, GamePlayer ___m_player)
+        private static void ScoreLayout(UIMinigameScore __instance, GamePlayer ___m_player, TMPro.TextMeshProUGUI ___m_playerNameText)
         {
             if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
             var portraits = GameManager.Minigame.GetComponent<ExtraPortraits>();
             portraits.Capture(0);
             __instance.portrait.texture = portraits.Atlas(___m_player.GlobalID);
-            if (GameManager.PlayingTeamMode) return;
-            var group = __instance.GetComponentInParent<HorizontalLayoutGroup>();
-            if (group == null) return;
-            group.spacing = 5;
-            group.childScaleWidth = true;
-            ScaleScores(group, 6.4f);
-        }
-
-        private static void ScaleScores(HorizontalLayoutGroup group, float budget)
-        {
-            float scale = Mathf.Min(.7f, budget / Plugin.MatchSize);
-            var root = (RectTransform)group.transform;
-            // Scale around the lower part of the canvas to keep portraits below the play area.
-            root.pivot = new Vector2(.5f, .18f);
-            root.localScale = new Vector3(scale, scale, 1);
+            ___m_playerNameText.color = ScoreRows.LabelColor(___m_playerNameText.color);
+            if (GameManager.PlayingSoloMode)
+                ScoreRows.Solo((RectTransform)__instance.transform.parent, ___m_player.GlobalID);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScoreTeam), "SetTeam")]
@@ -197,11 +185,11 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameScoreTeam), "Start")]
-        private static void TeamLayout(UIMinigameScoreTeam __instance)
+        private static void TeamLayout(UIMinigameScoreTeam __instance, GameTeam ___m_team,
+            UIMinigameScore[] ___m_minigamePlayerScores)
         {
             if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
-            var group = __instance.GetComponentInParent<HorizontalLayoutGroup>();
-            if (group != null) ScaleScores(group, 9.4f);
+            ScoreRows.Team((RectTransform)__instance.transform, ___m_team, ___m_minigamePlayerScores);
         }
     }
 
