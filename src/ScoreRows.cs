@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace GameJam.MorePlayers
@@ -24,6 +26,7 @@ namespace GameJam.MorePlayers
             wrapper.anchorMin = wrapper.anchorMax = new Vector2(.5f, 0);
             wrapper.localScale = new Vector3(scale, scale, 1f);
             wrapper.anchoredPosition = new Vector2(x * scale, y);
+            GameManager.Minigame.GetComponent<ScoreZoom>().Register(wrapper);
         }
 
         internal static void Solo(RectTransform wrapper, int id)
@@ -102,6 +105,66 @@ namespace GameJam.MorePlayers
                 }
             }
             Place(wrapper, x - width * .5f, y, scale);
+        }
+    }
+
+    internal struct ScoreSize
+    {
+        private float elapsed;
+        private bool manual, compact;
+
+        internal float Advance(float delta, bool toggle)
+        {
+            if (toggle)
+            {
+                manual = true;
+                compact = !compact;
+            }
+            if (!manual)
+            {
+                elapsed += delta;
+                compact = elapsed >= 3f;
+            }
+            return compact ? .60f : 1f;
+        }
+    }
+
+    // Scale the transient solo / whole-team wrappers around the bottom center.
+    // Leave the persistent ScoreParent and all of the game's live bindings untouched.
+    internal sealed class ScoreZoom : MonoBehaviour
+    {
+        private readonly List<(RectTransform rect, Vector2 position, Vector3 scale)> cards =
+            new List<(RectTransform, Vector2, Vector3)>();
+        private ScoreSize size;
+        private float factor = 1f;
+
+        internal void Register(RectTransform rect)
+        {
+            cards.Add((rect, rect.anchoredPosition, rect.localScale));
+        }
+
+        private static bool TogglePressed()
+        {
+            if (!GameManager.PollInput || !GameManager.HasFocus || !Input.GetKeyDown(KeyCode.Tab)) return false;
+            var system = EventSystem.GetSystem(0);
+            var selected = system == null ? null : system.currentSelectedGameObject;
+            return selected == null || (!system.IsUsingAnInputField() &&
+                !(selected.TryGetComponent<TMPro.TMP_InputField>(out var field) && field.isFocused));
+        }
+
+        private void LateUpdate()
+        {
+            if (cards.Count == 0 || !Plugin.BoardTest || GameManager.IsGamePaused ||
+                GameManager.Minigame == null || GameManager.Minigame.State != MinigameControllerState.Playing) return;
+            float target = size.Advance(Time.deltaTime, TogglePressed());
+            if (target == factor) return;
+            factor = Mathf.MoveTowards(factor, target, 2f * Time.deltaTime);
+            foreach (var card in cards)
+            {
+                if (card.rect == null) continue;
+                card.rect.anchoredPosition = card.position * factor;
+                card.rect.localScale = new Vector3(card.scale.x * factor, card.scale.y * factor, 1f);
+            }
         }
     }
 }

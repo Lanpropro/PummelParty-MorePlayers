@@ -176,6 +176,7 @@ namespace GameJam.MorePlayers
                     patches.Contains(AccessTools.Method(typeof(UnlocksManager), "AddMinigameWin")), "Result hooks");
                 TestBoardPages();
                 TestScoreRows();
+                TestMinigameHud();
                 TestRules();
                 TestSpeedTransition();
                 TestResults();
@@ -268,6 +269,37 @@ namespace GameJam.MorePlayers
             Assert(ScoreRows.TopMask(new[] { 4, 3, 5, 4 }) == 9, "Keep teams together when possible");
             Assert(ScoreRows.TopMask(new[] { 15, 1 }) == 0, "Split an oversized team");
             System.Console.WriteLine("PASS two portrait rows for " + cases + " team distributions");
+        }
+
+        static void TestMinigameHud()
+        {
+            var size = new ScoreSize();
+            Assert(size.Advance(2.75f, false) == 1f && size.Advance(.25f, false) == .6f, "Auto compact at 3 seconds");
+            Assert(size.Advance(.1f, true) == 1f && size.Advance(15f, false) == 1f &&
+                size.Advance(.1f, true) == .6f, "Tab toggles the compact view");
+            size = new ScoreSize();
+            Assert(size.Advance(.5f, true) == .6f && size.Advance(.5f, true) == 1f &&
+                size.Advance(3f, false) == 1f, "Early manual choice overrides auto compact");
+
+            for (int n = 9; n <= 16; ++n)
+            {
+                var order = Enumerable.Range(0, n).Select(i => new GamePlayer {
+                    GlobalID = (short)(n - 1 - i), IsLocalPlayer = true, IsAI = true
+                }).ToList();
+                var teams = order.Skip(1).Concat(order.Take(1)).ToList();
+                Assert(Results.LocalColumn(order, null, false) == -1, "Never mark a local bot");
+                foreach (var player in order)
+                {
+                    player.IsAI = false;
+                    player.IsLocalPlayer = false;
+                    Assert(Results.LocalColumn(order, teams, true) == -1, "Never mark a remote player");
+                    player.IsLocalPlayer = true;
+                    Assert(Results.LocalColumn(order, null, false) == order.IndexOf(player) &&
+                        Results.LocalColumn(order, teams, true) == teams.IndexOf(player), "Follow the displayed character");
+                    player.IsAI = true;
+                }
+            }
+            System.Console.WriteLine("PASS timed compact view, early/manual toggle and solo/team local cues at every 9-16 slot");
         }
 
         static void TestRules()

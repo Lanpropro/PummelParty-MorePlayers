@@ -133,6 +133,7 @@ namespace GameJam.MorePlayers
         {
             if (!(__instance is PassTheBombController) || !IsTest) return;
             Array.Resize(ref ___uiScore, Plugin.MatchSize);
+            __instance.gameObject.AddComponent<ScoreZoom>();
             __instance.gameObject.AddComponent<ExtraPortraits>().Prepare();
         }
 
