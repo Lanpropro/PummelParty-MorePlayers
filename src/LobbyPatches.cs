@@ -30,7 +30,7 @@ namespace GameJam.MorePlayers
             if (local || net_test || !NativeLobby.SelectRoomType(___m_lobbyTypeDropdown)) return true;
             if (!SteamManager.Initialized || !IsPrivate(___m_lobbyTypeDropdown.value))
             {
-                Plugin.Notify("16 人测试仅支持 Steam 好友或仅邀请房间");
+                Plugin.Notify("9–16 人测试仅支持 Steam 好友或仅邀请房间");
                 return false;
             }
             Plugin.Begin(true);
@@ -243,7 +243,8 @@ namespace GameJam.MorePlayers
         internal static bool Allow(MethodBase __originalMethod = null)
         {
             if (!Plugin.Active) return true;
-            if (!Plugin.BoardTest || __originalMethod == null) return false;
+            if (__originalMethod == null) return false;
+            if (!Plugin.BoardTest) return LobbyRules.AllowOption(__originalMethod);
             return __originalMethod.Name == "BeginCountdown" || __originalMethod.Name == "LoadLevel";
         }
     }

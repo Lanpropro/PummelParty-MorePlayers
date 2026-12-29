@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,8 +17,10 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.2.1";
+        internal const string Version = "0.3.0";
         internal const int Seats = 16;
+        internal static int MatchSize { get; private set; }
+        internal static bool SupportsSize(int count) => count >= 9 && count <= Seats;
         internal const string ModuleId = "65bdd8de-5f7d-4c84-bd9b-6046ac3587e2";
         internal const string Tag = "-GJLobby-";
         internal static bool Active { get; private set; }
@@ -44,6 +46,11 @@ namespace GameJam.MorePlayers
             }
         }
 
+        private void LateUpdate()
+        {
+            if (BoardTest) HostSpeed.Tick();
+        }
+
         private void Update()
         {
             if (Closing)
@@ -61,7 +68,7 @@ namespace GameJam.MorePlayers
                     if (ReadyField == null || CreateWindow == null || Limit == null)
                         throw new MissingFieldException("Missing lobby fields");
                     harmony.PatchAll(typeof(Plugin).Assembly);
-                    Logger.LogInfo("MorePlayers " + Version + " loaded. Select a 16-player private room in Create Game.");
+                    Logger.LogInfo("MorePlayers " + Version + " loaded. Select a 9-16 player private room in Create Game.");
                 }
                 catch (Exception error)
                 {
@@ -114,6 +121,8 @@ namespace GameJam.MorePlayers
         {
             if (!Active) return;
             BoardSupport.RestoreStats();
+            HostSpeed.Reset();
+            MatchSize = 0;
             BoardTest = false;
             NativeLobby.Restore();
             GameManager.LobbyMaxPlayers = oldLobby;
@@ -152,9 +161,9 @@ namespace GameJam.MorePlayers
         {
             if (!Active || BoardTest || HostPending || Closing || !NetSystem.IsServer ||
                 NetSystem.PlayerCount != 1 || NetSystem.MyPlayer == null || ReferenceEquals(lobby, null) ||
-                !HasTestSlots(lobby) || MySeat(lobby) != 0 || !lobby.SlotsFull()) return false;
+                !HasTestSlots(lobby) || MySeat(lobby) != 0 || !SupportsSize(lobby.GetActiveCount())) return false;
             for (int i = 1; i < Seats; ++i)
-                if (!lobby.SlotIsAI(i)) return false;
+                if (lobby.SlotStatus(i) && !lobby.SlotIsAI(i)) return false;
             return true;
         }
 
@@ -162,22 +171,26 @@ namespace GameJam.MorePlayers
         {
             var lobby = GameManager.LobbyController;
             if (!SoloHostWithBots(lobby) || !lobby.UIController.MultiplayerLobbyWindow.Visible ||
-                GameManager.PlayerCount != Seats || GameManager.TurnSaveToLoad != null ||
+                GameManager.PlayerCount != lobby.GetActiveCount() || GameManager.TurnSaveToLoad != null ||
                 GameManager.partyGameMode != PartyGameMode.BoardGame ||
-                GameManager.CurMap == null || GameManager.CurMap.isWorkshop || !GameManager.PlayingSoloMode ||
+                !LobbyRules.CanStart(lobby) ||
                 !SteamManager.Initialized || GameManager.CurrentLobby == 0) return false;
             var id = (CSteamID)GameManager.CurrentLobby;
-            if (SteamMatchmaking.GetNumLobbyMembers(id) != 1 || !SteamMatchmaking.SetLobbyJoinable(id, false))
+            if (SteamMatchmaking.GetNumLobbyMembers(id) != 1 || SteamMatchmaking.GetLobbyOwner(id) != SteamUser.GetSteamID() ||
+                !SteamMatchmaking.SetLobbyJoinable(id, false))
                 return false;
+            MatchSize = GameManager.PlayerCount;
             BoardTest = true;
             GameManager.SelectPossibleMinigamesThisGame();
-            instance.Logger.LogInfo("Board test: host + 15 bots on " + GameManager.CurMap.sceneName);
+            instance.Logger.LogInfo($"Board test: host + {MatchSize - 1} bots on {GameManager.CurMap.sceneName}, team mode={GameManager.TeamMode}");
             return true;
         }
 
         internal static void CancelBoard()
         {
             if (!BoardTest) return;
+            HostSpeed.Reset();
+            MatchSize = 0;
             BoardTest = false;
             if (SteamManager.Initialized && GameManager.CurrentLobby != 0)
                 SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, true);

@@ -8,15 +8,21 @@ namespace GameJam.MorePlayers
     internal sealed class BoardPages : MonoBehaviour
     {
         internal const int Rows = 8;
-        private readonly UIPlayerScore[] rows = new UIPlayerScore[Plugin.Seats];
+        private UIPlayerScore[] rows;
         private readonly int[] pages = new int[Plugin.Seats];
         private TMP_Text caption;
+        private float top, pitch;
         private BoardPlayer previous;
         private bool manual;
         internal int Page { get; private set; }
 
-        internal void Initialize(List<IScoreUI> scores, float bottom)
+        internal static int VisibleCount(int total, int page) => System.Math.Min(Rows, total - page * Rows);
+
+        internal void Initialize(List<IScoreUI> scores, float startingY, float rowPitch)
         {
+            top = startingY;
+            pitch = rowPitch;
+            rows = new UIPlayerScore[scores.Count];
             for (int i = 0; i < rows.Length; ++i)
             {
                 rows[i] = (UIPlayerScore)scores[i];
@@ -37,7 +43,6 @@ namespace GameJam.MorePlayers
             // The row's root is only an anchor. Its native score artwork spans 280 units.
             rect.sizeDelta = new Vector2(280f, 38f);
             rect.localScale = Vector3.one;
-            rect.anchoredPosition = new Vector2(0, bottom);
         }
 
         internal bool ChangedPage(int row, int rank)
@@ -77,6 +82,7 @@ namespace GameJam.MorePlayers
             for (int i = 0; i < rows.Length; ++i)
                 if (rows[i].gameObject.activeSelf != (pages[i] == Page))
                     rows[i].gameObject.SetActive(pages[i] == Page);
+            caption.rectTransform.anchoredPosition = new Vector2(0, top - pitch * VisibleCount(rows.Length, Page));
             caption.text = Page == 0 ? "PgUp     1 / 2     PgDn" : "PgUp     2 / 2     PgDn";
         }
     }

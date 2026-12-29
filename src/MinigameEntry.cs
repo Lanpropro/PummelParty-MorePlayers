@@ -17,10 +17,10 @@ namespace GameJam.MorePlayers
             get
             {
                 if (!Plugin.BoardTest || !NetSystem.IsServer || NetSystem.PlayerCount != 1 ||
-                    GameManager.partyGameMode != PartyGameMode.BoardGame || !GameManager.PlayingSoloMode ||
-                    GameManager.PlayerCount != Plugin.Seats) return false;
+                    GameManager.partyGameMode != PartyGameMode.BoardGame ||
+                    GameManager.PlayerCount != Plugin.MatchSize || !Plugin.SupportsSize(Plugin.MatchSize)) return false;
                 int humans = 0;
-                for (int i = 0; i < Plugin.Seats; i++)
+                for (int i = 0; i < Plugin.MatchSize; i++)
                 {
                     var player = GameManager.GetPlayerAt(i);
                     if (!player.IsLocalPlayer) return false;
@@ -47,7 +47,7 @@ namespace GameJam.MorePlayers
             if (!IsTest) return true;
             __result = GameManager.GetMinigameList().Find(IsExchange);
             if (__result == null) Debug.LogError("[MorePlayers] Explosive Exchange unavailable; no fallback selected.");
-            else Debug.Log("[MorePlayers] Selected " + __result.minigameName + " for the 16-seat test.");
+            else Debug.Log("[MorePlayers] Selected " + __result.minigameName + " for the board test.");
             return false;
         }
 
@@ -86,11 +86,11 @@ namespace GameJam.MorePlayers
             var start = points[0];
             var end = points[points.Length - 1];
             var side = Vector3.Cross(Vector3.up, (end.position - start.position).normalized);
-            var spread = new Transform[Plugin.Seats];
+            var spread = new Transform[Plugin.MatchSize];
             for (int i = 0; i < spread.Length; i++)
             {
                 // Keep the rear row on the original line, clear of both stairwell railings.
-                var center = Vector3.Lerp(start.position, end.position, (float)i / (Plugin.Seats - 1));
+                var center = Vector3.Lerp(start.position, end.position, (float)i / (spread.Length - 1));
                 var target = i % 2 == 0 ? center + side * .8f : center;
                 var extra = new GameObject("MorePlayersSpawn" + i).transform;
                 extra.SetParent(start.parent, false);
@@ -99,7 +99,7 @@ namespace GameJam.MorePlayers
             }
             __instance.SpawnPoints = spread;
             __instance.spawnPositionType = MinigameSpawnPositionType.Default;
-            Debug.Log("[MorePlayers] Explosive Exchange: staggered 16 native spawn positions.");
+            Debug.Log("[MorePlayers] Explosive Exchange: staggered " + spread.Length + " native spawn positions.");
         }
 
         // Portal landings re-enable navigation. An agent can end up in the lower stairwell
@@ -107,7 +107,7 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(PassTheBombController), "StartMinigame")]
         private static void CheckLandings(PassTheBombController __instance)
         {
-            if (!IsTest || __instance.SpawnPoints.Length != Plugin.Seats) return;
+            if (!IsTest || __instance.SpawnPoints.Length != Plugin.MatchSize) return;
             foreach (var actor in __instance.players)
             {
                 if (!actor.GamePlayer.IsAI) continue;
@@ -122,9 +122,9 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(PassTheBombController), "SetBombTimers")]
         private static void Timers(ref float[] times)
         {
-            if (!IsTest || times.Length == 0 || times.Length >= Plugin.Seats) return;
+            if (!IsTest || times.Length == 0 || times.Length >= Plugin.MatchSize) return;
             int original = times.Length;
-            Array.Resize(ref times, Plugin.Seats);
+            Array.Resize(ref times, Plugin.MatchSize);
             for (int i = original; i < times.Length; i++) times[i] = times[i % original];
         }
 
@@ -132,7 +132,7 @@ namespace GameJam.MorePlayers
         private static void Scores(MinigameController __instance, ref UIMinigameScore[] ___uiScore)
         {
             if (!(__instance is PassTheBombController) || !IsTest) return;
-            Array.Resize(ref ___uiScore, Plugin.Seats);
+            Array.Resize(ref ___uiScore, Plugin.MatchSize);
             __instance.gameObject.AddComponent<ExtraPortraits>().Prepare();
         }
 
@@ -161,11 +161,47 @@ namespace GameJam.MorePlayers
             var portraits = GameManager.Minigame.GetComponent<ExtraPortraits>();
             portraits.Capture(0);
             __instance.portrait.texture = portraits.Atlas(___m_player.GlobalID);
+            if (GameManager.PlayingTeamMode) return;
             var group = __instance.GetComponentInParent<HorizontalLayoutGroup>();
             if (group == null) return;
             group.spacing = 5;
             group.childScaleWidth = true;
-            __instance.transform.parent.localScale = new Vector3(.4f, .4f, 1);
+            ScaleScores(group, 6.4f);
+        }
+
+        private static void ScaleScores(HorizontalLayoutGroup group, float budget)
+        {
+            float scale = Mathf.Min(.7f, budget / Plugin.MatchSize);
+            var root = (RectTransform)group.transform;
+            // Scale around the lower part of the canvas to keep portraits below the play area.
+            root.pivot = new Vector2(.5f, .18f);
+            root.localScale = new Vector3(scale, scale, 1);
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScoreTeam), "SetTeam")]
+        private static void TeamRows(GameTeam team, ref int[] ___m_playerScoreValues,
+            ref UIMinigameScore[] ___m_minigamePlayerScores)
+        {
+            if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            Array.Resize(ref ___m_playerScoreValues, Plugin.MatchSize);
+            int count = team.GetTeamMemberCount();
+            int native = ___m_minigamePlayerScores.Length;
+            if (count <= native) return;
+            var template = ___m_minigamePlayerScores[native - 1].transform.parent;
+            Array.Resize(ref ___m_minigamePlayerScores, count);
+            for (int i = native; i < count; i++)
+            {
+                var copy = Object.Instantiate(template, template.parent, false);
+                ___m_minigamePlayerScores[i] = copy.GetComponentInChildren<UIMinigameScore>(true);
+            }
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameScoreTeam), "Start")]
+        private static void TeamLayout(UIMinigameScoreTeam __instance)
+        {
+            if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            var group = __instance.GetComponentInParent<HorizontalLayoutGroup>();
+            if (group != null) ScaleScores(group, 9.4f);
         }
     }
 
@@ -179,7 +215,7 @@ namespace GameJam.MorePlayers
         internal void Prepare()
         {
             scene = GameManager.scoreUIScene;
-            for (int i = 0; i < 8; i++) scene.playerAnimations[i].SetPlayer(i + 8);
+            for (int i = 0; i < Plugin.MatchSize - 8; i++) scene.playerAnimations[i].SetPlayer(i + 8);
         }
 
         internal void Capture(int first)
@@ -198,12 +234,12 @@ namespace GameJam.MorePlayers
             for (int i = 0; i < 8; i++) active[i] = scene.playerObjects[i].activeSelf;
             try
             {
-                for (int group = 0; group < 2; group++)
+                for (int group = 0; group < 2 && first + group * 4 < Plugin.MatchSize; group++)
                 {
                     var source = group == 0 ? scene.rt1 : scene.rt2;
                     var atlas = new RenderTexture(source.width, source.height, 24, RenderTextureFormat.ARGB32);
                     atlases[first / 4 + group] = atlas;
-                    for (int i = 0; i < 8; i++) scene.playerObjects[i].SetActive(i / 4 == group);
+                    for (int i = 0; i < 8; i++) scene.playerObjects[i].SetActive(i / 4 == group && first + i < Plugin.MatchSize);
                     camera.targetTexture = atlas;
                     camera.Render();
                 }

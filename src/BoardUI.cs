@@ -68,12 +68,13 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(UIPlayerScore), "Setup")]
         private static void PrepareRow(ref GameObject[] ___m_placements)
         {
-            if (!Plugin.BoardTest || GameManager.PlayerCount <= 8 || ___m_placements.Length >= Plugin.Seats) return;
+            int count = Plugin.MatchSize;
+            if (!Plugin.BoardTest || ___m_placements.Length >= count) return;
 
             int first = ___m_placements.Length;
             var template = ___m_placements[first - 1];
-            Array.Resize(ref ___m_placements, Plugin.Seats);
-            for (int i = first; i < Plugin.Seats; i++)
+            Array.Resize(ref ___m_placements, count);
+            for (int i = first; i < count; i++)
             {
                 var rank = UnityEngine.Object.Instantiate(template, template.transform.parent, false);
                 rank.SetActive(false);
@@ -97,15 +98,16 @@ namespace GameJam.MorePlayers
             List<float> ___m_lastYValues, List<float> ___m_targetYValues, float ___m_verticalSpacing,
             float ___m_startingYPosition)
         {
-            if (!Plugin.BoardTest || ___m_scoreUIs.Count != Plugin.Seats || !(___m_scoreUIs[0] is UIPlayerScore)) return;
+            if (!Plugin.BoardTest || ___m_scoreUIs.Count <= BoardPages.Rows ||
+                ___m_scoreUIs.Count != Plugin.MatchSize || !(___m_scoreUIs[0] is UIPlayerScore)) return;
             float pitch = ___m_verticalSpacing + ___m_scoreUIs[0].GetUIHeight();
             var pages = __instance.GetComponent<BoardPages>();
             if (pages == null)
             {
                 pages = __instance.gameObject.AddComponent<BoardPages>();
-                pages.Initialize(___m_scoreUIs, ___m_startingYPosition - pitch * BoardPages.Rows);
+                pages.Initialize(___m_scoreUIs, ___m_startingYPosition, pitch);
             }
-            for (int i = 0; i < Plugin.Seats; ++i)
+            for (int i = 0; i < ___m_scoreUIs.Count; ++i)
             {
                 int rank = ___m_scoreUIs[i].GetPlacement();
                 float target = ___m_startingYPosition - (rank % BoardPages.Rows) * pitch;
@@ -120,22 +122,23 @@ namespace GameJam.MorePlayers
             if (!Plugin.BoardTest || players.Count <= 8) return;
             if (__instance.images.Length == 8)
             {
+                int count = Plugin.MatchSize;
                 var template = __instance.images[7];
                 var parent = template.transform.parent;
-                Array.Resize(ref __instance.images, Plugin.Seats);
-                for (int i = 8; i < Plugin.Seats; ++i)
+                Array.Resize(ref __instance.images, count);
+                for (int i = 8; i < count; ++i)
                     __instance.images[i] = UnityEngine.Object.Instantiate(template, parent, false);
 
                 // A layout group positions clones automatically. Keep the same span for fixed anchors.
                 if (parent.GetComponent<LayoutGroup>() == null)
                 {
                     Vector3 first = __instance.images[0].transform.localPosition;
-                    Vector3 step = (template.transform.localPosition - first) / (Plugin.Seats - 1);
-                    for (int i = 0; i < Plugin.Seats; ++i)
+                    Vector3 step = (template.transform.localPosition - first) / (count - 1);
+                    for (int i = 0; i < count; ++i)
                     {
                         var marker = __instance.images[i].transform;
                         marker.localPosition = first + step * i;
-                        marker.localScale *= 0.5f;
+                        marker.localScale *= 8f / count;
                     }
                 }
             }

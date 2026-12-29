@@ -39,7 +39,7 @@ namespace GameJam.MorePlayers
         }
 
         // Desktop CLR refuses to compile methods referencing Unity internal calls. Give
-        // them throwing bodies in the test process, except for the log sink.
+        // them throwing bodies in the test process, except for logging and a local clock.
         [MethodImpl(MethodImplOptions.NoInlining)]
         static Assembly EngineFixture(string path)
         {
@@ -47,11 +47,23 @@ namespace GameJam.MorePlayers
             using (var memory = new MemoryStream())
             {
                 var error = engine.MainModule.ImportReference(typeof(NotSupportedException).GetConstructor(Type.EmptyTypes));
+                var clock = engine.MainModule.GetType("UnityEngine.Time");
+                var scale = new Mono.Cecil.FieldDefinition("testTimeScale", Mono.Cecil.FieldAttributes.Static,
+                    engine.MainModule.TypeSystem.Single);
+                if (clock != null) clock.Fields.Add(scale);
                 foreach (var method in engine.MainModule.GetTypes().SelectMany(t => t.Methods).Where(m => m.IsInternalCall))
                 {
                     method.ImplAttributes = Mono.Cecil.MethodImplAttributes.IL;
                     method.Body = new Mono.Cecil.Cil.MethodBody(method);
                     var il = method.Body.GetILProcessor();
+                    if (method.DeclaringType == clock && (method.Name == "get_timeScale" || method.Name == "set_timeScale"))
+                    {
+                        bool write = method.Name == "set_timeScale";
+                        if (write) il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
+                        il.Emit(write ? Mono.Cecil.Cil.OpCodes.Stsfld : Mono.Cecil.Cil.OpCodes.Ldsfld, scale);
+                        il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+                        continue;
+                    }
                     if (method.DeclaringType.FullName == "UnityEngine.DebugLogHandler" && method.Name == "Internal_Log")
                     {
                         il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
@@ -155,19 +167,64 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 62 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
-                    "Missing lobby patches");
+                Assert(patches.Length == 79 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                    "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
+                Assert(patches.Contains(AccessTools.Method(typeof(BoardPlayer), "SetState")), "Restore before human input");
+                Assert(patches.Contains(AccessTools.Method(typeof(ResultSceenScene), "SetResults_Player")) &&
+                    patches.Contains(AccessTools.Method(typeof(UnlocksManager), "AddMinigameWin")), "Result hooks");
                 TestBoardPages();
+                TestRules();
+                TestSpeedTransition();
+                TestResults();
                 TestCapacity(active);
                 TestSlots(active);
             }
             finally { harmony.UnpatchSelf(); }
         }
 
+        static void TestSpeedTransition()
+        {
+            var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
+            var apply = AccessTools.Method(typeof(HostSpeed), "Apply");
+            var beforeInput = AccessTools.Method(typeof(HostSpeed), "RestoreBeforeInput");
+            var player = (BoardPlayer)FormatterServices.GetUninitializedObject(typeof(BoardPlayer));
+            player.GamePlayer = new GamePlayer();
+            board.Invoke(null, new object[] { true });
+            UnityEngine.Time.timeScale = 1f;
+            foreach (var next in new[] { BoardPlayerState.GetTurnInput, BoardPlayerState.WaitingIntersection,
+                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.MakingInteractionChoice })
+            {
+                apply.Invoke(null, new object[] { 3f });
+                beforeInput.Invoke(null, new object[] { player, BoardPlayerState.Moving });
+                Assert(UnityEngine.Time.timeScale == 3f, "Movement must retain speed");
+                beforeInput.Invoke(null, new object[] { player, next });
+                Assert(UnityEngine.Time.timeScale == 1f, "Must restore before first input frame: " + next);
+            }
+            UnityEngine.Time.timeScale = 0f;
+            apply.Invoke(null, new object[] { 3f });
+            Assert(UnityEngine.Time.timeScale == 0f, "Native pause must not be overridden");
+            UnityEngine.Time.timeScale = 1f;
+            board.Invoke(null, new object[] { false });
+            System.Console.WriteLine("PASS restore speed on the first human input frame and preserve native pause");
+        }
+
         static void TestBoardPages()
         {
+            for (int n = 9; n <= 16; n++)
+            {
+                Assert(BoardPages.VisibleCount(n, 0) == 8 && BoardPages.VisibleCount(n, 1) == n - 8,
+                    "Page sizes for " + n);
+                for (int teams = 2; teams <= 4; teams++)
+                {
+                    float scale = TeamBoard.ScoreScale(n, teams);
+                    int height = teams * 75 + n * 34;
+                    Assert(scale > 0 && scale <= 1 && height * scale + teams * 10 <= 680.001f,
+                        "Team board overflow");
+                    if (height + teams * 10 <= 680) Assert(scale == 1f, "Unnecessary team shrink");
+                }
+            }
             var pages = (BoardPages)FormatterServices.GetUninitializedObject(typeof(BoardPages));
             var indices = new int[Plugin.Seats];
             AccessTools.Field(typeof(BoardPages), "pages").SetValue(pages, indices);
@@ -182,7 +239,96 @@ namespace GameJam.MorePlayers
             Assert(pages.Page == 1, "Page two");
             pages.Flip();
             Assert(pages.Page == 0, "Page one");
-            System.Console.WriteLine("PASS two eight-player pages, rank swap and manual return");
+            System.Console.WriteLine("PASS 9-16 player pages, rank swap, manual return and 2-4 team score layout");
+        }
+
+        static void TestRules()
+        {
+            for (int max = 2; max <= 4; max++)
+            {
+                int current = 0;
+                for (int i = 2; i <= max + 1; i++)
+                {
+                    int next = LobbyRules.NextTeamCount(current, true, max);
+                    Assert(next == (i > max ? 0 : i) && LobbyRules.NextTeamCount(next, false, max) == current,
+                        "Team selector for " + max);
+                    current = next;
+                }
+            }
+            Assert(HostSpeed.Selected == 1f, "Default speed");
+            foreach (var phase in new[] { GameBoardState.SpawnGoal, GameBoardState.PrePlayTurns })
+                Assert(HostSpeed.CanAccelerate(phase, false, BoardPlayerState.Idle), "Board transition " + phase);
+            foreach (var state in new[] { BoardPlayerState.Moving, BoardPlayerState.MoveArc, BoardPlayerState.MoveJump,
+                BoardPlayerState.MoveOffset, BoardPlayerState.MoveTeleport })
+                Assert(HostSpeed.CanAccelerate(GameBoardState.PlayTurns, false, state), "Travel " + state);
+            foreach (var state in new[] { BoardPlayerState.GetTurnInput, BoardPlayerState.WaitingIntersection,
+                BoardPlayerState.InventoryOpen, BoardPlayerState.ItemEquipped, BoardPlayerState.MakingInteractionChoice })
+            {
+                Assert(!HostSpeed.CanAccelerate(GameBoardState.PlayTurns, false, state), "Human decision " + state);
+                Assert(HostSpeed.CanAccelerate(GameBoardState.PlayTurns, true, state), "Bot turn " + state);
+            }
+            foreach (var phase in new[] { GameBoardState.Minigame, GameBoardState.SelectingMinigame,
+                GameBoardState.ShowMinigameResults, GameBoardState.PummelAwards })
+                Assert(!HostSpeed.CanAccelerate(phase, true, BoardPlayerState.Moving), "Speed leaked into " + phase);
+            System.Console.WriteLine("PASS solo/team selector both directions, bot travel, human input and minigame speed guards");
+        }
+
+        static void TestResults()
+        {
+            var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
+            var size = AccessTools.PropertySetter(typeof(Plugin), "MatchSize");
+            var native = new[] { new UnityEngine.Vector3(-910, -210, 0), new UnityEngine.Vector3(-650, -210, 0) };
+            foreach (int n in Enumerable.Range(8, 9).Concat(new[] { 8 }))
+            {
+                size.Invoke(null, new object[] { n > 8 ? n : 0 });
+                board.Invoke(null, new object[] { n > 8 });
+                Assert(Results.Slots() == n, "Turn order capacity");
+                var row = Results.Row(native, n);
+                Assert(row.Length == n && row[0].x == -row[n - 1].x, "Centered results row");
+                for (int i = 1; i < n; ++i)
+                    Assert(row[i].x - row[i - 1].x == 260 && row[i].y == -210, "Card spacing");
+                var players = Enumerable.Range(0, n).Select(i => new GamePlayer {
+                    GlobalID = (short)(i == n - 1 ? 15 : i), MinigameScore = i
+                }).ToList();
+                AccessTools.Field(typeof(GameManager), "m_players").SetValue(null, players);
+                GameManager.FixGlobalIDs();
+                var results = new MinigameResults(n);
+                results.SetPlayers(players);
+                results.SetGoldPerPlacement();
+                for (int i = 0; i < n; ++i)
+                    Assert(results.players[i].GlobalID == n - 1 - i && results.gold[i] == Math.Max(0, 6 - i),
+                        "Player and keys at rank " + (i + 1));
+                foreach (var player in players) player.MinigameScore = 0;
+                results.SetPlayers(players);
+                results.SetGoldPerPlacement();
+                Assert(results.gold.All(k => k == 6), "Tie for first");
+            }
+            GameManager.TeamMode = 1;
+            size.Invoke(null, new object[] { 16 });
+            board.Invoke(null, new object[] { true });
+            for (int teams = 2; teams <= 4; teams++)
+            {
+                // No cosmetic database in the fixture. Use native membership and scoring with one large team.
+                var groups = Enumerable.Range(0, teams).Select(_ =>
+                    (GameTeam)FormatterServices.GetUninitializedObject(typeof(GameTeam))).ToList();
+                foreach (var group in groups)
+                    AccessTools.Field(typeof(GameTeam), "m_teamMembers").SetValue(group, new System.Collections.Generic.List<GamePlayer>());
+                AccessTools.Field(typeof(GameManager), "m_gameTeamsList").SetValue(null, groups);
+                var players = Enumerable.Range(0, 16).Select(i => new GamePlayer { MinigameScore = i + 1 }).ToList();
+                for (int i = 0; i < players.Count; ++i) groups[i < teams ? i : 0].AddTeamMember(players[i]);
+                var results = new MinigameResults(16);
+                results.SetPlayers(players);
+                results.SetTeamGoldPerPlacement();
+                Assert(results.teams.Count == teams && results.teams[0].GetTeamMemberCount() == 17 - teams,
+                    "Uneven team ranking");
+                for (int i = 0; i < teams; ++i) Assert(results.teamGold[i] == 20 - 4 * i, "Team keys");
+            }
+            AccessTools.Field(typeof(GameManager), "m_gameTeamsList").SetValue(null, null);
+            AccessTools.Field(typeof(GameManager), "m_players").SetValue(null, null);
+            GameManager.TeamMode = 0;
+            board.Invoke(null, new object[] { false });
+            size.Invoke(null, new object[] { 0 });
+            System.Console.WriteLine("PASS result layout, turn order capacity, 8-16 player rewards, ties and 2-4 team rewards");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -244,7 +390,8 @@ namespace GameJam.MorePlayers
             AccessTools.Field(typeof(NetSystem), "status").SetValue(null, NetSystemStatus.Hosting);
             GameManager.LobbyMaxPlayers = 16;
             Assign("slot_user", new IPlatformUser[16]);
-            Assign("slot_is_ai", new NetArray<bool>(16));
+            var bots = new NetArray<bool>(16);
+            Assign("slot_is_ai", bots);
             foreach (var name in new[] { "color", "hat", "skin", "cape", "team", "bot_difficulty" })
                 Assign("slot_" + name, new NetArray<byte>(16));
             foreach (var name in new[] { "color", "skin", "hat", "cape" })
@@ -332,6 +479,25 @@ namespace GameJam.MorePlayers
             System.Console.WriteLine("PASS local focus and 5x3 lobby grid for each of 16 seats");
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
             Assert(Plugin.SoloHostWithBots(lobby), "Full AI room should allow board test");
+            Assert(!Plugin.SupportsSize(8) && !Plugin.SupportsSize(17), "Board size outside 9-16");
+            for (short i = 2; i <= 14; i += 2)
+            {
+                lobby.LeaveSlot(i);
+                int n = 16 - i / 2;
+                Assert(lobby.GetActiveCount() == n && lobby.SlotStatus(15) && Plugin.SoloHostWithBots(lobby),
+                    "AI room with empty slots at " + n);
+                bots.GetData()[15] = false;
+                Assert(!Plugin.SoloHostWithBots(lobby), "Human in last seat after empty slots");
+                bots.GetData()[15] = true;
+            }
+            lobby.LeaveSlot(15);
+            Assert(lobby.GetActiveCount() == 8 && !Plugin.SoloHostWithBots(lobby), "Eight-player board test");
+            for (int n = 9; n <= 16; ++n)
+            {
+                lobby.AddAI();
+                Assert(lobby.GetActiveCount() == n && Plugin.SoloHostWithBots(lobby), "Refill to " + n);
+            }
+            System.Console.WriteLine("PASS host with 8-15 bots, non-contiguous seats, human and size guards");
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 2);
             Assert(!Plugin.SoloHostWithBots(lobby), "Guest connection must block board test");
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
