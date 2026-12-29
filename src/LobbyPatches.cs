@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using Steamworks;
+using TMPro;
+using ZP.Net;
+using Lobby = MultiplayerLobbyController;
+
+namespace GameJam.MorePlayers
+{
+    [HarmonyPatch]
+    internal static class SessionHooks
+    {
+        internal static bool IsPrivate(int value)
+        {
+            return value == (int)ELobbyType.k_ELobbyTypePrivate || value == (int)ELobbyType.k_ELobbyTypeFriendsOnly;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "HostGame")]
+        private static bool Host(bool local, bool net_test, TMP_Dropdown ___m_lobbyTypeDropdown)
+        {
+            if (Plugin.Active) return false;
+            if (Plugin.AwaitingLateResult && !local)
+            {
+                Plugin.Notify("仍在等待上次建房结果，请重启游戏后再建房");
+                return false;
+            }
+            if (!Plugin.Armed || local || net_test) return true;
+            if (!SteamManager.Initialized || !IsPrivate(___m_lobbyTypeDropdown.value))
+            {
+                Plugin.Notify("16 人测试仅支持 Steam 好友或仅邀请房间");
+                return false;
+            }
+            Plugin.Begin(true);
+            return true;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "CreateServerCallback")]
+        private static void ServerCreated(ref string outcome, TMP_Dropdown ___m_lobbyTypeDropdown)
+        {
+            if (!Plugin.Active) return;
+            if (outcome == "" && (!SteamManager.Initialized || !IsPrivate(___m_lobbyTypeDropdown.value)))
+            {
+                NetSystem.Destroy();
+                outcome = "A private Steam lobby is required.";
+            }
+            if (outcome != "")
+            {
+                Plugin.End();
+                Plugin.Notify("服务器创建失败，已恢复普通模式");
+            }
+            else Plugin.SteamDeadline = UnityEngine.Time.realtimeSinceStartup + 30f;
+        }
+
+        // Use the game's existing version equality check on both peers. Keep ordinary sessions unchanged.
+        [HarmonyPostfix, HarmonyPatch(typeof(GameManager), "VERSION", MethodType.Getter)]
+        internal static void MarkVersion(ref string __result)
+        {
+            if (Plugin.Active) __result += Plugin.Tag + Plugin.Version;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "OnLobbyCreated")]
+        private static bool ValidHost(LobbyCreated_t result)
+        {
+            if (!Plugin.AwaitingLateResult) return true;
+            Plugin.AwaitingLateResult = false;
+            if (SteamManager.Initialized && result.m_eResult == EResult.k_EResultOK)
+                SteamMatchmaking.LeaveLobby((CSteamID)result.m_ulSteamIDLobby);
+            return false;
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "OnLobbyCreated")]
+        private static void Created(LobbyCreated_t result, TMP_Dropdown ___m_lobbyTypeDropdown)
+        {
+            if (!Plugin.Active || !Plugin.HostPending || !NetSystem.IsServer) return;
+            Plugin.HostPending = false;
+            var id = (CSteamID)result.m_ulSteamIDLobby;
+            if (result.m_eResult != EResult.k_EResultOK || !SteamManager.Initialized ||
+                !SteamMatchmaking.SetLobbyMemberLimit(id, Plugin.Seats) ||
+                !IsPrivate(___m_lobbyTypeDropdown.value) ||
+                !SteamMatchmaking.SetLobbyData(id, "version", GameManager.VERSION) ||
+                !SteamMatchmaking.SetLobbyData(id, "Visibility", ___m_lobbyTypeDropdown.value.ToString()))
+            {
+                Plugin.Leave();
+                Plugin.Notify("Steam 好友房创建或设置容量失败，已退出");
+            }
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "OnLobbyJoinRequested")]
+        private static bool CanAcceptInvite()
+        {
+            if (!Plugin.Active) return true;
+            Plugin.Notify("请先退出测试房，再接受新的邀请");
+            return false;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "OnLobbyEntered")]
+        private static bool Enter(LobbyEnter_t result)
+        {
+            if (NetSystem.IsServer || !SteamManager.Initialized ||
+                result.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess) return true;
+            var id = (CSteamID)result.m_ulSteamIDLobby;
+            string version = SteamMatchmaking.GetLobbyData(id, "version");
+            if (!Plugin.Active && !version.Contains(Plugin.Tag)) return true;
+            if (Plugin.Active || NetSystem.IsConnected || NetSystem.IsConnecting || GameManager.LobbyController != null
+                || !int.TryParse(SteamMatchmaking.GetLobbyData(id, "Visibility"), out int visibility)
+                || !IsPrivate(visibility) || version != GameManager.VERSION + Plugin.Tag + Plugin.Version)
+            {
+                if (result.m_ulSteamIDLobby != GameManager.CurrentLobby) SteamMatchmaking.LeaveLobby(id);
+                Plugin.Notify("请先退出当前房间，并核对好友房类型和插件版本");
+                return false;
+            }
+            Plugin.Begin(false);
+            return true;
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "ConnectFailed")]
+        private static void Failed(string msg)
+        {
+            // NAT failure starts the game's normal Steam relay retry.
+            if (msg != "Nat Intro Failed" || !SteamManager.Initialized) Plugin.End();
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "Disconnected")]
+        private static void Disconnected() => Left();
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "LeaveMultiplayerLobby")]
+        private static void Left()
+        {
+            if (!Plugin.Active) return;
+            if (GameManager.LobbyController == null) Plugin.End();
+            else Plugin.Closing = true;
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(Lobby), "OnDestroy")]
+        private static void Destroyed() => Plugin.End();
+
+        [HarmonyPostfix, HarmonyPatch(typeof(NetSystem), "IsServerFull")]
+        private static void Full(ref bool __result)
+        {
+            if (Plugin.Active && NetSystem.PlayerCount >= Plugin.Seats) __result = true;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "SetLobbyState")]
+        private static bool VanillaPanel(MainMenuWindowState state)
+        {
+            return !Plugin.Active || state == MainMenuWindowState.Hidden;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
+        internal static bool AllowButton(MainMenuButtonEventType buttonEvent)
+        {
+            return !Plugin.Active || (buttonEvent == MainMenuButtonEventType.LeaveMultiplayerLobby && !Plugin.HostPending);
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "Update")]
+        private static bool Tick(Lobby __instance, bool ___dirty, bool[] ___localPlayerInSlot)
+        {
+            if (!Plugin.Active) return true;
+            if (Plugin.Closing || NetSystem.MyPlayer == null) return false;
+            if (!Plugin.HasTestSlots(__instance) || ___localPlayerInSlot.Length != Plugin.Seats)
+            {
+                if (!Plugin.HostPending)
+                {
+                    Plugin.Leave();
+                    Plugin.Notify("原生座位未扩至 16 个，已退出测试房");
+                }
+                return false;
+            }
+            if (___dirty) __instance.UpdatePlayers();
+            ___localPlayerInSlot[0] = false;
+            for (int i = 0; i < Plugin.Seats; ++i)
+                if (__instance.SlotStatus(i) && __instance.SlotOwner(i) == NetSystem.MyPlayer.UserID)
+                    ___localPlayerInSlot[0] = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class LobbyOnly
+    {
+        // The test has no game settings, workshop downloads, bots, save transfer or countdown.
+        [HarmonyTargetMethods]
+        internal static IEnumerable<MethodBase> Targets()
+        {
+            yield return AccessTools.DeclaredMethod(typeof(UIController), "SetMaxPlayerCount");
+            foreach (string name in new[] { "UpdateLobbyUI", "SetLobbyOption", "SaveLobbySettings",
+                "ReadRulesetData", "WriteRulesetData", "AddAI", "RPCRequestAISlot",
+                "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave" })
+                yield return AccessTools.DeclaredMethod(typeof(Lobby), name);
+        }
+
+        [HarmonyPrefix]
+        internal static bool Allow() => !Plugin.Active;
+    }
+
+    [HarmonyPatch]
+    internal static class SlotCapacity
+    {
+        [HarmonyTargetMethods]
+        internal static IEnumerable<MethodBase> Targets()
+        {
+            yield return AccessTools.DeclaredConstructor(typeof(Lobby));
+            yield return AccessTools.DeclaredMethod(typeof(NetSystem), "SetGameMode");
+            foreach (string name in new[] { "GetLocalPlayerSlot", "RemovePlayer", "ForceRemovePlayer",
+                "PlayerDisconnected", "GetActiveCount", "SlotsFull" })
+                yield return AccessTools.DeclaredMethod(typeof(Lobby), name);
+        }
+
+        internal static int Capacity() => Plugin.Active ? Plugin.Seats : 8;
+
+        // Each non-constructor target has exactly one eight in this build. The constructor also
+        // allocates eight lobby settings, which are unrelated to player slots and must stay eight.
+        [HarmonyTranspiler]
+        internal static IEnumerable<CodeInstruction> Expand(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            int count = 0;
+            for (int i = 0; i < code.Count; ++i)
+            {
+                if (code[i].opcode != OpCodes.Ldc_I4_8) continue;
+                if (original.IsConstructor)
+                {
+                    if (i + 2 >= code.Count || code[i + 2].opcode != OpCodes.Stfld ||
+                        !(code[i + 2].operand is FieldInfo field) ||
+                        !(field.Name.StartsWith("slot_", StringComparison.Ordinal) || field.Name == "localPlayerInSlot"))
+                        continue;
+                }
+                code[i].opcode = OpCodes.Call;
+                code[i].operand = AccessTools.DeclaredMethod(typeof(SlotCapacity), nameof(Capacity));
+                ++count;
+            }
+            if (count != (original.IsConstructor ? 14 : 1))
+                throw new InvalidOperationException("Unexpected slot layout in " + original.Name);
+            return code;
+        }
+    }
+}
