@@ -37,7 +37,7 @@ namespace GameJam.MorePlayers
 
         // Setup calls UpdateStats immediately, so all rows need every possible rank before setup.
         [HarmonyPrefix, HarmonyPatch(typeof(UIPlayerScore), "Setup")]
-        private static void PrepareRow(UIPlayerScore __instance, ref GameObject[] ___m_placements)
+        private static void PrepareRow(ref GameObject[] ___m_placements)
         {
             if (!Plugin.BoardTest || GameManager.PlayerCount <= 8 || ___m_placements.Length >= Plugin.Seats) return;
 
@@ -60,18 +60,29 @@ namespace GameJam.MorePlayers
                 }
                 ___m_placements[i] = rank;
             }
-
-            // ScoreBoardUI reserves a 10-unit gap between its 75-unit rows.
-            var canvas = __instance.GetComponentInParent<Canvas>();
-            float height = canvas == null ? 1080f : ((RectTransform)canvas.rootCanvas.transform).rect.height;
-            float scale = Mathf.Clamp((height * 0.83f / GameManager.PlayerCount - 10f) / 75f, 0.45f, 1f);
-            __instance.transform.localScale = new Vector3(scale, scale, 1f);
         }
 
-        [HarmonyPostfix, HarmonyPatch(typeof(UIPlayerScore), "GetUIHeight")]
-        private static void RowHeight(UIPlayerScore __instance, ref float __result)
+        // Keep the native sorting and movement, wrapping only the target positions.
+        [HarmonyPostfix, HarmonyPatch(typeof(ScoreBoardUI), "CalculateTargetPositions")]
+        private static void PageScores(ScoreBoardUI __instance, List<IScoreUI> ___m_scoreUIs,
+            List<float> ___m_lastYValues, List<float> ___m_targetYValues, float ___m_verticalSpacing,
+            float ___m_startingYPosition)
         {
-            if (Plugin.BoardTest) __result *= __instance.transform.localScale.y;
+            if (!Plugin.BoardTest || ___m_scoreUIs.Count != Plugin.Seats || !(___m_scoreUIs[0] is UIPlayerScore)) return;
+            float pitch = ___m_verticalSpacing + ___m_scoreUIs[0].GetUIHeight();
+            var pages = __instance.GetComponent<BoardPages>();
+            if (pages == null)
+            {
+                pages = __instance.gameObject.AddComponent<BoardPages>();
+                pages.Initialize(___m_scoreUIs, ___m_startingYPosition - pitch * BoardPages.Rows);
+            }
+            for (int i = 0; i < Plugin.Seats; ++i)
+            {
+                int rank = ___m_scoreUIs[i].GetPlacement();
+                float target = ___m_startingYPosition - (rank % BoardPages.Rows) * pitch;
+                ___m_targetYValues[i] = target;
+                if (pages.ChangedPage(i, rank)) ___m_lastYValues[i] = target;
+            }
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UITurnOrder), "UpdateOrder")]

@@ -158,10 +158,31 @@ namespace GameJam.MorePlayers
                 Assert(patches.Length == 59 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Missing lobby patches");
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
+                Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
+                TestBoardPages();
                 TestCapacity(active);
                 TestSlots(active);
             }
             finally { harmony.UnpatchSelf(); }
+        }
+
+        static void TestBoardPages()
+        {
+            var pages = (BoardPages)FormatterServices.GetUninitializedObject(typeof(BoardPages));
+            var indices = new int[Plugin.Seats];
+            AccessTools.Field(typeof(BoardPages), "pages").SetValue(pages, indices);
+            for (int i = 0; i < Plugin.Seats; i++)
+            {
+                Assert(pages.ChangedPage(i, i) == (i >= 8), "Rank on wrong page");
+                Assert(!pages.ChangedPage(i, i), "Stationary row moved");
+            }
+            Assert(pages.ChangedPage(7, 8) && pages.ChangedPage(8, 7), "Rank 8/9 swap");
+            Assert(indices[7] == 1 && indices[8] == 0 && indices.Count(n => n == 0) == 8, "Page membership");
+            pages.Flip();
+            Assert(pages.Page == 1, "Page two");
+            pages.Flip();
+            Assert(pages.Page == 0, "Page one");
+            System.Console.WriteLine("PASS two eight-player pages, rank swap and manual return");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
