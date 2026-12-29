@@ -6,7 +6,25 @@
 
 **建议先验证第 9 名真人能否加入并参与一轮。** 按作者的说明，现有包在 16 人时只有一个可用的小游戏。如果希望轮换游玩，需要逐个适配。是否接受全员安装、首批必玩内容及组队要求留待立项时确定。
 
+## 只让房主装 Mod 能否玩 16 人整局
+
+**按本机 `1.14.1k` 的正常联机流程，可行性很低。** 即使房主扩大 Steam 大厅，另外 15 台原版电脑仍要识别各自的座位、显示其他玩家并处理小游戏。以下是 2026-12-29 对 BuildID `20246854` 的只读检查，未实测第 9 人加入时的具体表现。
+
+- **每台电脑只查找前 8 个座位。** `MultiplayerLobbyController` 为座位归属、姓名、准备状态和队伍等分别分配了长度为 8 的网络数组。`GetLocalPlayerSlot` 在这 8 个座位中找不到本机玩家时返回 `-1`。`UpdateLobbyUI` 和 `GetActiveCount` 也只遍历 8 个位置。
+- **小游戏另有人数限制。** `GameManager.RemoveIncompatibleMinigames` 会按实际人数移除超出人数范围的小游戏。`ModPlayerSpawn.CalculateMaxPlayersSupported` 只检查 1–8 人，`MinigameController.uiScore` 默认有 8 个位置。个人赛的小游戏名次奖励和道具表默认也只有 8 项。
+
+### Steam 创意工坊
+
+[工坊](https://steamcommunity.com/app/880940/workshop/)提供棋盘和小游戏。[官方分享说明](https://workshop.pummelparty.com/wiki/Tutorials/Creating_Your_First_Mod#Sharing_your_mod_with_others)确认，房主订阅并启用后，其他人进房时会自动下载可访问的作品，免去逐个手动订阅。未找到通过此机制给原版客户端加载 BepInEx 插件或增加大厅位置的官方接口。本机已有的 50 个工坊小游戏均标注 2–8 人，仅代表本机样本。
+
+2026-12-29 在本游戏工坊精确搜索 `16 players`、`16人`、`人数上限`、`player limit`、`more than 8` 和 `host only` 均无结果。`more players` 的 4 条都只谈现有人数下的玩法。单搜 `16` 看过 13 条标题和摘要，其中 6 条因 Steam 限流未核对全文。未发现支持 16 名真人跨机整局的作品。
+
+- MMustafaG 和 Sugra 的 [Welcome to the City](https://steamcommunity.com/sharedfiles/filedetails/?id=2937308555) 是射击小游戏。说明提到 4×4 或 8×8，未说明如何让第 9 至 16 名真人入座。
+- Alm 的 [Player Counter](https://steamcommunity.com/sharedfiles/filedetails/?id=2903620131) 演示按已有玩家数调整玩法。Valatone 的 [Roll 16 to win!](https://steamcommunity.com/sharedfiles/filedetails/?id=3338110366) 中的 16 指掷骰目标。两者均未提供扩容功能。
+
 ## 最接近的现成方案
+
+[原帖](https://github.com/huiawa/core/issues/1)创建于 2026-12-24，最后活动为 12 月 26 日。截至 12 月 29 日，作者公开说明仍为 `v0.1.0`，未见[后续版本发布](https://github.com/huiawa/pummel-party-16-/releases)。
 
 [huiawa 的 Pummel Party 16 Players v0.1.0](https://github.com/huiawa/pummel-party-16-/blob/e5fc231b7a907abc46d537736f57ebc643bd3676/README.md) 要求全员安装同版 BepInEx 5 和插件。作者使用 Windows x64、Unity 2021.3.45 和 [BepInEx 5.4.23.5](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5)。运行环境与本机相近，未见相同游戏构建号的证明。
 
