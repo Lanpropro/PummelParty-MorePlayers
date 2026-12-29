@@ -77,12 +77,26 @@ namespace GameJam.MorePlayers
                 LobbyRules.Initialize(lobby, (TMP_Text)OptionText.GetValue(tabs[(int)LobbyOption.TeamMode]));
                 foreach (var option in new[] { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength })
                     ui.SetLobbyOption(option, lobby.GetLobbyOption(option));
+                if (NetSystem.IsServer)
+                {
+                    var mode = tabs[(int)LobbyOption.GameMode];
+                    mode.SetInteractable(true);
+                    ShowMode(mode);
+                }
                 lobby.UpdateAddAIButton();
             }
             if (!NetSystem.IsServer) LobbyRules.SyncGuest(lobby);
             // The game's delayed opening animation enables Load again after setup.
             if (loadSave != null && loadSave.CurState == ButtonState.Enabled) loadSave.SetState(ButtonState.Disabled);
             LobbyLayout.Focus(ui, Plugin.MySeat(lobby));
+        }
+
+        // Reuse the locked board-mode arrows for a session-local source choice.
+        // Do not change the active ruleset or network game mode.
+        internal static void ShowMode(LobbyOptionTab tab)
+        {
+            var label = (TMP_Text)OptionText.GetValue(tab);
+            label.text = LobbyRules.IncludeWorkshop ? "棋盘 + 工坊" : "棋盘 · 原版";
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(LobbyOptionTab), "IncrementOption")]

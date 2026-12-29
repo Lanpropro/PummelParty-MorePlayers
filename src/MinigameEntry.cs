@@ -12,6 +12,33 @@ namespace GameJam.MorePlayers
     [HarmonyPatch]
     internal static class MinigameEntry
     {
+        // Published file IDs survive edits. Retest newer Steam revisions before drawing them.
+        internal static uint WorkshopVersion(ulong id)
+        {
+            switch (id)
+            {
+                case 2935876160UL: return 1781352141; // Do Not Stop!
+                case 2930378310UL: return 1707414140; // Jump! Jump! Jump!
+                case 2899060772UL: return 1682326257; // Key Fields
+                case 2919645427UL: return 1707310569; // Laser Arena
+                case 2905298708UL: return 1672413610; // Rising Lava - Factory
+                case 3220815318UL: return 1712988101; // Foggy Fall HARD Mode
+                case 2901260873UL: return 1671366868; // Mine Runner
+                default: return 0;
+            }
+        }
+
+        internal static bool InstalledRevision(ulong id)
+        {
+            var file = new Steamworks.PublishedFileId_t(id);
+            var state = (Steamworks.EItemState)Steamworks.SteamUGC.GetItemState(file);
+            const Steamworks.EItemState busy = Steamworks.EItemState.k_EItemStateNeedsUpdate |
+                Steamworks.EItemState.k_EItemStateDownloadPending | Steamworks.EItemState.k_EItemStateDownloading;
+            if ((state & busy) != 0 || (state & Steamworks.EItemState.k_EItemStateInstalled) == 0) return false;
+            return Steamworks.SteamUGC.GetItemInstallInfo(file, out _, out _, 512u, out uint updated) &&
+                updated != 0 && updated == WorkshopVersion(id);
+        }
+
         private static bool IsTest
         {
             get
@@ -34,25 +61,70 @@ namespace GameJam.MorePlayers
         internal static bool Supported(MinigameDefinition def)
         {
             if (def == null) return false;
+            if (def.IsWorkshopNotInternal) return WorkshopVersion(def.MinigameID) != 0;
             if (def.isWorkshop)
                 return def.isInternalMod &&
                     ((def.MinigameID == 515 && def.minigameNameToken == "PummelPunchMinigameName") ||
+                     (def.MinigameID == 514 && def.minigameNameToken == "AftershockArenaMinigameName") ||
+                     (def.MinigameID == 516 && def.minigameNameToken == "HouseHuntingMinigameName") ||
                      (def.MinigameID == 512 && def.minigameNameToken == "FoggyFallMinigameName"));
             switch (def.minigameID)
             {
                 case 1: return def.sceneName == "CannonCircle_Scene";
+                case 2: return def.sceneName == "Iceberg_Scene";
+                case 3: return def.sceneName == "MysteryMaze_Scene";
+                case 4: return def.sceneName == "SnowySpin_Scene";
+                case 5: return def.sceneName == "Presents_Scene";
+                case 6: return def.sceneName == "Snake_Scene";
                 case 7: return def.sceneName == "BulletDodge_Scene";
+                case 8: return GameManager.PlayingTeamMode && def.sceneName == "Pong_Scene";
                 case 9: return def.sceneName == "BombKing_Scene";
+                case 10: return def.sceneName == "Racer_Scene";
+                case 11: return def.sceneName == "TreasureHunt_Scene";
+                case 12: return GameManager.PlayingTeamMode && def.sceneName == "ElementalMages_Scene";
+                case 13: return def.sceneName == "ChristmasTheft_Scene";
+                case 14: return def.sceneName == "Burglar_Scene";
+                case 15: return def.sceneName == "Warlocks_Scene";
                 case 16: return def.sceneName == "PassTheBomb_Scene";
+                case 17: return def.sceneName == "PlanesRace_Scene";
                 case 18: return def.sceneName == "LaserLeap_Scene";
+                case 19: return def.sceneName == "SwiftShooters_Scene";
+                case 20: return def.sceneName == "SidestepSlope_Scene";
+                case 21: return def.sceneName == "Cars_Scene";
+                case 22: return def.sceneName == "Finder_Scene";
                 case 23: return def.sceneName == "BoxDrop_Scene";
+                case 24: return def.sceneName == "Tanks_Scene";
+                case 25: return def.sceneName == "Bomber_Scene";
                 case 26: return def.sceneName == "SpeedDemon_Scene";
+                case 27: return def.sceneName == "Spelling_Scene";
+                case 28: return def.sceneName == "SpookySpikes_Scene";
+                case 29: return def.sceneName == "MortarMayhem_Scene";
+                case 30: return def.sceneName == "Counting_Scene";
+                case 31: return def.sceneName == "WinterMaze_Scene";
+                case 32: return def.sceneName == "Rhythm_Scene";
+                case 33: return def.sceneName == "VoxelTower_Scene";
+                case 34: return def.sceneName == "AltitudeAttack_Scene";
+                case 35: return def.sceneName == "LightningMinigame_Scene";
+                case 36: return def.sceneName == "Runner_Scene";
+                case 37: return def.sceneName == "MotorMurder_Scene";
+                case 38: return def.sceneName == "BarnBrawl_Scene";
                 case 39: return def.sceneName == "SpeedySpotlights_Scene";
+                case 40: return def.sceneName == "Planes_Scene";
+                case 45: return def.sceneName == "PackAndPile_Scene";
+                case 46: return def.sceneName == "BattyBatter_Scene";
+                case 47: return def.sceneName == "BilliardBattle_Scene";
+                case 48: return def.sceneName == "RollyRagdolls_Scene";
+                case 49: return def.sceneName == "BoundingBlocks_Scene";
+                case 50: return def.sceneName == "SelfishStride_Scene";
+                case 51: return def.sceneName == "FracturedFaces_Scene";
+                case 52: return def.sceneName == "MemoryMenu_Scene";
+                case 53: return def.sceneName == "ForkliftFling_Scene";
+                case 54: return def.sceneName == "RiskyRubberbands_Scene";
                 default: return false;
             }
         }
 
-        private static bool Playing => IsTest && Supported(GameManager.CurrentMinigameDef);
+        internal static bool Playing => IsTest && Supported(GameManager.CurrentMinigameDef);
         internal static bool IsEditorTest => Playing && GameManager.CurrentMinigameDef.isWorkshop;
 
         // The editor only prepares controllers whose IDs are in the native shortlist
@@ -66,7 +138,9 @@ namespace GameJam.MorePlayers
             GameManager.PossibleMinigameIDs.Clear();
             foreach (var game in GameManager.GetMinigameList())
             {
-                if (!Supported(game) || !game.enabled || !game.GetIsActive()) continue;
+                if (!Supported(game) || !game.enabled) continue;
+                if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || !InstalledRevision(game.MinigameID)
+                                              : !game.GetIsActive()) continue;
                 pool.Add(game);
                 GameManager.PossibleMinigameIDs.Add(game.MinigameID);
             }
@@ -128,27 +202,46 @@ namespace GameJam.MorePlayers
         private static void Spawns(MinigameController __instance)
         {
             if (!Playing || GameManager.CurrentMinigameDef.isWorkshop) return;
+            int count = Plugin.MatchSize;
+            if (TrackSupport.Cars(__instance, count) || StationSupport.Expand(__instance, count) ||
+                ArenaSupport.Expand(__instance, count) || BoardStarts.Expand(__instance, count) ||
+                FaceSupport.Expand(__instance, count) || ElementSupport.Expand(__instance, count) || MortarSupport.Expand(__instance, count) ||
+                SceneStarts.Expand(__instance, count)) return;
             var points = __instance.SpawnPoints;
-            bool circle = __instance is CannonCircleController;
+            if (__instance is SpookySpikesController || __instance is RunnerController) return;
+            bool circle = __instance is CannonCircleController || __instance is SnowySpinController || __instance is SnakeController ||
+                __instance is VoxelTowerController || __instance is BoundingBlocksController;
+            if (circle)
+            {
+                var eight = __instance.Root.transform.Find("SpawnPoints8");
+                if (eight != null && eight.childCount == 8)
+                {
+                    points = new Transform[8];
+                    for (int i = 0; i < points.Length; ++i) points[i] = eight.GetChild(i);
+                }
+            }
             if (points.Length < 2 || points.Length >= Plugin.MatchSize ||
                 (!circle && __instance.spawnPositionType != MinigameSpawnPositionType.Spread)) return;
             var start = points[0];
             var end = points[points.Length - 1];
             var side = Vector3.Cross(Vector3.up, (end.position - start.position).normalized);
-            if (!circle && !NeedsOffset(Vector3.Distance(start.position, end.position), Plugin.MatchSize)) return;
+            float spacing = __instance is BilliardBattleController ? 1.2f : .8f;
+            if (!circle && !NeedsOffset(Vector3.Distance(start.position, end.position), Plugin.MatchSize, spacing)) return;
             var center = Vector3.zero;
             if (circle)
             {
                 foreach (var point in points) center += point.position;
                 center /= points.Length;
             }
+            var radius = start.position - center;
+            if (__instance is BoundingBlocksController) radius = radius.normalized * 19f;
             var spread = new Transform[Plugin.MatchSize];
             for (int i = 0; i < spread.Length; i++)
             {
                 var turn = circle ? Quaternion.AngleAxis(360f * i / spread.Length, Vector3.up) : Quaternion.identity;
-                var target = circle ? center + turn * (start.position - center) :
+                var target = circle ? center + turn * radius :
                     Vector3.Lerp(start.position, end.position, (float)i / (spread.Length - 1)) +
-                        (i % 2 == 0 ? side * .8f : Vector3.zero);
+                        (i % 2 == 0 ? side * spacing : Vector3.zero);
                 var extra = new GameObject("MorePlayersSpawn" + i).transform;
                 extra.SetParent(start.parent, false);
                 extra.SetPositionAndRotation(target, turn * start.rotation);
@@ -159,7 +252,7 @@ namespace GameJam.MorePlayers
             Debug.Log("[MorePlayers] Expanded " + spread.Length + (circle ? " circular" : " staggered") + " spawn positions.");
         }
 
-        internal static bool NeedsOffset(float length, int count) => length < .8f * (count - 1);
+        internal static bool NeedsOffset(float length, int count, float spacing = .8f) => length < spacing * (count - 1);
 
         // Portal landings re-enable navigation. An agent can end up in the lower stairwell
         // before play starts, even when its assigned spawn is on the original line.

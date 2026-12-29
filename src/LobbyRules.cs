@@ -11,6 +11,7 @@ namespace GameJam.MorePlayers
     internal static class LobbyRules
     {
         internal static int TeamCount { get; private set; }
+        internal static bool IncludeWorkshop { get; private set; }
         private static int MaxTeams => Math.Min(4, GameManager.GetGameTeamCount());
         private static TMP_Text teamText;
         private static bool initialized, changing;
@@ -46,6 +47,7 @@ namespace GameJam.MorePlayers
             GameManager.lobbyOptions[(int)LobbyOption.Map] = oldMapOption;
             GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = oldTeamOption;
             initialized = false;
+            IncludeWorkshop = false;
             TeamCount = 0;
             teamText = null;
             oldMap = null;
@@ -96,6 +98,12 @@ namespace GameJam.MorePlayers
 
         internal static void Change(Lobby lobby, LobbyOptionTab tab, bool right)
         {
+            if (tab.lobbyOption == LobbyOption.GameMode)
+            {
+                IncludeWorkshop = !IncludeWorkshop;
+                NativeLobby.ShowMode(tab);
+                return;
+            }
             if (tab.lobbyOption == LobbyOption.Map)
             {
                 var maps = GameManager.GetMaps();

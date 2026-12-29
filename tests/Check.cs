@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 85 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 108 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -178,6 +178,7 @@ namespace GameJam.MorePlayers
                 TestScoreRows();
                 TestMinigameHud();
                 TestModSpawns();
+                TestMinigameStarts();
                 TestRules();
                 TestSpeedTransition();
                 TestResults();
@@ -185,6 +186,50 @@ namespace GameJam.MorePlayers
                 TestSlots(active);
             }
             finally { harmony.UnpatchSelf(); }
+        }
+
+        static void TestMinigameStarts()
+        {
+            var right = UnityEngine.Vector3.right;
+            var forward = UnityEngine.Vector3.forward;
+            var origin = UnityEngine.Vector3.zero;
+            for (int n = 9; n <= 16; ++n)
+            {
+                var slots = Enumerable.Range(0, n);
+                foreach (int local in slots)
+                {
+                    var players = slots.Select(i => StationSupport.PlayerAtLane(i, local)).ToArray();
+                    Assert(players.Take(8).Contains(local) && players.OrderBy(i => i).SequenceEqual(slots),
+                        "All stations assigned once and local player in frame");
+                }
+                var grid = slots.Select(i => BoardStarts.Grid(origin, 3.2f * right, 2.7f * forward, i, n)).ToArray();
+                var cars = TrackSupport.Grid(n, 2.4f * right, (row, rows) => row * 4.6f * forward);
+                var edges = slots.Select(i => BoardStarts.Side(origin, right, i, n)).ToArray();
+                foreach (int i in slots)
+                {
+                    Assert(grid[i].x >= 0 && grid[i].x <= 3.201f && grid[i].z >= 0 && grid[i].z <= 2.701f, "Stay on platform");
+                    for (int j = 0; j < i; ++j)
+                    {
+                        Assert((grid[i] - grid[j]).magnitude >= .89f && (cars[i] - cars[j]).magnitude >= 2.39f,
+                            "No overlapping players or cars");
+                        if (i % 4 == j % 4) Assert((edges[i] - edges[j]).magnitude >= .99f, "Separation per side");
+                    }
+                }
+                var angles = slots.Skip(8).Select(i => SceneStarts.GapAngle(i) % 360f).ToArray();
+                Assert(angles.Distinct().Count() == n - 8 && angles.All(a => a % 45f == 22.5f),
+                    "Interleave additional goals and platforms");
+                Assert((n - 2) * BoardStarts.LightningStep(n) <= 20.01f, "Lightning stays on the floor");
+                Assert(MinigameEntry.NeedsOffset(10f, n, 1.2f) == (n >= 10), "Billiard diameter");
+            }
+            for (int members = 5; members <= 15; ++members)
+            {
+                var centers = Enumerable.Range(0, members).Select(i => SceneStarts.PaddleCenter(i, members)).ToArray();
+                Assert(centers.Distinct().Count() == members && centers.All(x => Math.Abs(x) < 9f) &&
+                    Math.Abs(centers.Sum()) < .001f, "Shared goal defenders");
+            }
+            Assert(MinigameEntry.WorkshopVersion(0) == 0 && MinigameEntry.WorkshopVersion(515) == 0 &&
+                MinigameEntry.WorkshopVersion(2900065504UL) == 0 && MinigameEntry.WorkshopVersion(2935876160UL) == 1781352141u, "Known external versions only");
+            System.Console.WriteLine("PASS 9-16 player lanes, platforms, grids, team defenders and Workshop gate");
         }
 
         static void TestModSpawns()
@@ -206,6 +251,44 @@ namespace GameJam.MorePlayers
                 p.SharedSpawn = isShared;
                 p.LineLength = 6f;
                 return p;
+            }
+
+            for (int n = 9; n <= 16; ++n)
+            {
+                foreach (var assigned in new[] { 8, 11 })
+                {
+                    if (n <= assigned) continue;
+                    var def = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
+                    def.isInternalMod = def.isWorkshop = true;
+                    def.publishedFileId = assigned == 8 ? 514UL : 516UL;
+                    var initial = Enumerable.Range(0, assigned).Select(i =>
+                    {
+                        var point = Point(false);
+                        point.PlayerCountMask = (ModPlayerCountMask)255;
+                        point.SpawnShape = ModPlayerSpawnShape.Point;
+                        if (assigned == 8)
+                        {
+                            point.SpawnUsageType = ModSpawnUsageType.InitialSpawn;
+                            point.AllowedPlayers = (ModAllowPlayerMask)(1 << i);
+                        }
+                        return point;
+                    }).ToList();
+                    Assert(ModSpawns.KnownPoints(def, initial), "Built-in point signature");
+                    def.isInternalMod = false;
+                    Assert(!ModSpawns.KnownPoints(def, initial), "Do not modify lookalike maps");
+                    def.isInternalMod = true;
+                    initial[0].PlayerCountMask = ModPlayerCountMask.Eight;
+                    Assert(!ModSpawns.KnownPoints(def, initial), "Reject changed seat masks");
+                    var positions = new UnityEngine.Vector3[n];
+                    var rotations = new UnityEngine.Quaternion[n];
+                    for (int i = 0; i < assigned; ++i)
+                        positions[i] = new UnityEngine.Vector3(3f * i, 1, i * i);
+                    var nodes = Enumerable.Range(1, 6).Select(i => new UnityEngine.Vector3(-4f * i, 1, 0)).ToList();
+                    var saved = positions.Take(assigned).ToArray();
+                    ModSpawns.FillStarts(assigned, positions, rotations, nodes, p => true);
+                    Assert(positions.Take(assigned).SequenceEqual(saved) && positions.Distinct().Count() == n,
+                        "Fill only missing positions on the authored layout");
+                }
             }
 
             // Enable only the editor-mode gate in this process. The actual game filters
@@ -249,6 +332,12 @@ namespace GameJam.MorePlayers
                     for (int i = 0; i < n; i++)
                         Assert(start[i].z == (i % 2) * .8f && start[i].x == 6f * i / (n - 1), "Keep line coordinates");
                 }
+                line.LineLength = 5f;
+                var narrow = Enumerable.Range(0, 16).Select(i => UnityEngine.Vector3.right * (i / 3f)).ToArray();
+                ModSpawns.Stagger(line, narrow, UnityEngine.Vector3.forward, p => p.z >= 0);
+                Assert(narrow.All(p => p.z == 0), "Keep all original points if the back row is blocked");
+                ModSpawns.Stagger(line, narrow, UnityEngine.Vector3.forward, p => true);
+                Assert(narrow.Select(p => p.z).Distinct().Count() == 3, "Third row for short shared starts");
                 line.LineLength = 12f;
                 var wide = new UnityEngine.Vector3[16];
                 ModSpawns.Stagger(line, wide, UnityEngine.Vector3.forward, p => true);
