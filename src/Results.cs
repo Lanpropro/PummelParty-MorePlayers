@@ -116,16 +116,23 @@ namespace GameJam.MorePlayers
             __instance.placement_delay *= 8f / n;
         }
 
+        internal static int LocalColumn(List<GamePlayer> solo, List<GamePlayer> teams, bool teamMode) =>
+            (teamMode ? teams : solo).FindIndex(PlayerCue.IsHumanHere);
+
         // Only rearrange the visuals. SetupUI assigns items, keys and placements once.
         [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameResultScreen), "SetupUI")]
         private static void Arrange(TextMeshProUGUI ___m_winnerText, RectTransform ___m_placementContainer,
             RectTransform ___m_teamPlacementContainer, UnityEngine.UI.HorizontalLayoutGroup ___m_teamPlacementContainerLayoutGroup,
-            UIMinigameResultsPlayerResult[] ___m_playerResultsUI, UIMinigameResultsTeamResult[] ___m_teamResultsUI)
+            UIMinigameResultsPlayerResult[] ___m_playerResultsUI, UIMinigameResultsTeamResult[] ___m_teamResultsUI,
+            List<GamePlayer> ___m_orderedPlayers, UnityEngine.UI.RawImage ___m_playerRenderTexImage)
         {
             if (!Plugin.BoardTest) return;
             int n = Plugin.MatchSize;
             float pitch = Pitch;
             float scale = pitch / 270f;
+            int local = LocalColumn(GameManager.GetMinigameResults().players, ___m_orderedPlayers, GameManager.PlayingTeamMode);
+            if (local >= 0)
+                PlayerCue.Result(___m_playerRenderTexImage.rectTransform, Feet(n, local, GameManager.PlayingTeamMode, pitch), pitch);
             // The title's entrance animation owns its local scale.
             Place(___m_winnerText.rectTransform, new Vector2(0, 402), 1f);
             ___m_winnerText.fontSize *= .82f;

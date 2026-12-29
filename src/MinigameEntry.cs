@@ -141,6 +141,8 @@ namespace GameJam.MorePlayers
         {
             if (!(__instance is PassTheBombController) || !IsTest) return;
             __instance.GetComponent<ExtraPortraits>().Capture(8);
+            var local = __instance.players.Find(p => PlayerCue.IsHumanHere(p.GamePlayer));
+            if (local != null) PlayerCue.Follow(local);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScore), "Initialize")]
@@ -164,6 +166,7 @@ namespace GameJam.MorePlayers
             ___m_playerNameText.color = ScoreRows.LabelColor(___m_playerNameText.color);
             if (GameManager.PlayingSoloMode)
                 ScoreRows.Solo((RectTransform)__instance.transform.parent, ___m_player.GlobalID);
+            if (PlayerCue.IsHumanHere(___m_player)) PlayerCue.Portrait(__instance.portrait.rectTransform);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScoreTeam), "SetTeam")]
