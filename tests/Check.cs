@@ -90,10 +90,16 @@ namespace GameJam.MorePlayers
                     method.Body = new Mono.Cecil.Cil.MethodBody(method);
                     method.Body.GetILProcessor().Emit(Mono.Cecil.Cil.OpCodes.Ret);
                 }
-                // Keep the "Empty" key in ClearSlot instead of invoking Unity's translation service.
-                var clear = lobby.Methods.Single(m => m.Name == "ClearSlot").Body.Instructions;
-                int tr = clear.IndexOf(clear.Single(i => (i.Operand as Mono.Cecil.MethodReference)?.Name == "GetTranslation"));
-                while (clear[tr].OpCode != Mono.Cecil.Cil.OpCodes.Ldstr) clear.RemoveAt(tr--);
+                // Keep "Empty" and "Bot" keys instead of invoking Unity's translation service.
+                foreach (var method in lobby.Methods.Where(m => m.Name == "ClearSlot" || m.Name == "CreatePlayer"))
+                {
+                    var code = method.Body.Instructions;
+                    foreach (var call in code.Where(i => (i.Operand as Mono.Cecil.MethodReference)?.Name == "GetTranslation").ToArray())
+                    {
+                        int tr = code.IndexOf(call);
+                        while (code[tr].OpCode != Mono.Cecil.Cil.OpCodes.Ldstr) code.RemoveAt(tr--);
+                    }
+                }
                 input.Write(memory);
                 return Assembly.Load(memory.ToArray());
             }
@@ -120,7 +126,7 @@ namespace GameJam.MorePlayers
                     Assert(patched.Count(i => i.opcode == OpCodes.Ldc_I4_8) == 1, "Lobby options must stay at eight");
             }
             var guards = LobbyOnly.Targets().Select(m => m.Name).ToArray();
-            foreach (var name in new[] { "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave", "AddAI" })
+            foreach (var name in new[] { "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave", "RPCRequestAISlot" })
                 Assert(guards.Contains(name), name);
             Assert(SessionHooks.IsPrivate(0) && SessionHooks.IsPrivate(1) &&
                 !SessionHooks.IsPrivate(2) && !SessionHooks.IsPrivate(3) && !SessionHooks.IsPrivate(-1), "Visibility");
@@ -132,7 +138,7 @@ namespace GameJam.MorePlayers
                 active.Invoke(null, new object[] { test });
                 string version = "1.14.1k";
                 SessionHooks.MarkVersion(ref version);
-                Assert(version == (test ? "1.14.1k-GJLobby-0.1.0" : "1.14.1k"), "Version separation");
+                Assert(version == (test ? "1.14.1k-GJLobby-" + Plugin.Version : "1.14.1k"), "Version separation");
                 Assert(SlotCapacity.Capacity() == (test ? 16 : 8), "Capacity");
                 Assert(LobbyOnly.Allow() != test, "Launch guard");
                 foreach (var action in new[] { MainMenuButtonEventType.StartGame, MainMenuButtonEventType.LoadSave,
@@ -146,7 +152,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 34 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 37 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Missing lobby patches");
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 TestCapacity(active);
@@ -238,7 +244,7 @@ namespace GameJam.MorePlayers
             Assert(!(bool)AccessTools.Field(typeof(Lobby), "level_load_waiting").GetValue(lobby) &&
                 AccessTools.Field(typeof(Lobby), "m_gameStartCountdown").GetValue(lobby) == null &&
                 lobby.GetActiveCount() == 8, "Lobby-only mode");
-            System.Console.WriteLine("PASS countdown, load, AI and level transition blocked");
+            System.Console.WriteLine("PASS countdown, load, AI without host seat and level transition blocked");
             var remote = (NetPlayer)FormatterServices.GetUninitializedObject(typeof(NetPlayer));
             for (short i = 8; i < 16; ++i)
             {
@@ -287,9 +293,23 @@ namespace GameJam.MorePlayers
                     "Disconnect did not clear seat " + index);
             }
             Assert(lobby.GetActiveCount() == 14 && !lobby.SlotsFull(), "Vacated seats");
+            GameManager.AINames = new[] { "Bot Test" };
+            for (short i = 1; i < 16; i++)
+                if (lobby.SlotStatus(i)) lobby.ForceRemovePlayer(i);
+            player.UserID = owners[0];
+            for (int i = 0; i < 16; ++i) lobby.AddAI();
+            Assert(lobby.GetActiveCount() == 16 && Plugin.MySeat(lobby) == 0, "Fill with bots");
+            for (int i = 1; i < 16; ++i)
+                Assert(lobby.SlotIsAI(i) && !string.IsNullOrEmpty(lobby.GetSlotName(i)), "Bot " + i);
+            lobby.LeaveSlot(0);
+            Assert(Plugin.MySeat(lobby) == -1 && lobby.GetActiveCount() == 15, "Wrong bot ownership");
+            lobby.RPCRequestSlot(player, 0, "Host", -1);
+            for (short i = 1; i < 16; ++i) lobby.LeaveSlot(i);
+            Assert(Plugin.MySeat(lobby) == 0 && lobby.GetActiveCount() == 1, "Clear only bots");
+            System.Console.WriteLine("PASS 1 host plus 15 named AI, host reseat and bot removal");
             active.Invoke(null, new object[] { false });
-            Assert(lobby.GetActiveCount() == 8, "Vanilla count restored");
-            System.Console.WriteLine("PASS native count 8 -> 16 -> 14 -> 8");
+            Assert(lobby.GetActiveCount() == 1, "Retain host");
+            System.Console.WriteLine("PASS native count 8 -> 16 -> 14 -> 1 -> 16 -> 1");
         }
     }
 }

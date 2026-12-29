@@ -27,7 +27,7 @@ namespace GameJam.MorePlayers
                 Plugin.Notify("仍在等待上次建房结果，请重启游戏后再建房");
                 return false;
             }
-            if (!Plugin.Armed || local || net_test) return true;
+            if (local || net_test || !NativeLobby.SelectRoomType(___m_lobbyTypeDropdown)) return true;
             if (!SteamManager.Initialized || !IsPrivate(___m_lobbyTypeDropdown.value))
             {
                 Plugin.Notify("16 人测试仅支持 Steam 好友或仅邀请房间");
@@ -86,6 +86,11 @@ namespace GameJam.MorePlayers
                 Plugin.Leave();
                 Plugin.Notify("Steam 好友房创建或设置容量失败，已退出");
             }
+            else if (GameManager.LobbyController != null && Plugin.HasTestSlots(GameManager.LobbyController))
+            {
+                Plugin.LogLobby(GameManager.LobbyController);
+                GameManager.LobbyController.UpdateAddAIButton();
+            }
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIController), "OnLobbyJoinRequested")]
@@ -143,16 +148,26 @@ namespace GameJam.MorePlayers
             if (Plugin.Active && NetSystem.PlayerCount >= Plugin.Seats) __result = true;
         }
 
-        [HarmonyPrefix, HarmonyPatch(typeof(UIController), "SetLobbyState")]
-        private static bool VanillaPanel(MainMenuWindowState state)
-        {
-            return !Plugin.Active || state == MainMenuWindowState.Hidden;
-        }
-
         [HarmonyPrefix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
         internal static bool AllowButton(MainMenuButtonEventType buttonEvent)
         {
-            return !Plugin.Active || (buttonEvent == MainMenuButtonEventType.LeaveMultiplayerLobby && !Plugin.HostPending);
+            if (!Plugin.Active) return true;
+            if (Plugin.HostPending || Plugin.Closing) return false;
+            switch (buttonEvent)
+            {
+                case MainMenuButtonEventType.LeaveMultiplayerLobby:
+                case MainMenuButtonEventType.InviteFriends:
+                case MainMenuButtonEventType.OpenFriendListDialog:
+                case MainMenuButtonEventType.ExitFriendsListDialog:
+                case MainMenuButtonEventType.ModalAccept:
+                case MainMenuButtonEventType.ModalCancel:
+                case MainMenuButtonEventType.ErrorOK:
+                    return true;
+                case MainMenuButtonEventType.AddAI:
+                    return NetSystem.IsServer;
+                default:
+                    return false;
+            }
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "Update")]
@@ -170,9 +185,10 @@ namespace GameJam.MorePlayers
                 return false;
             }
             if (___dirty) __instance.UpdatePlayers();
+            NativeLobby.Tick(__instance);
             ___localPlayerInSlot[0] = false;
             for (int i = 0; i < Plugin.Seats; ++i)
-                if (__instance.SlotStatus(i) && __instance.SlotOwner(i) == NetSystem.MyPlayer.UserID)
+                if (__instance.SlotStatus(i) && !__instance.SlotIsAI(i) && __instance.SlotOwner(i) == NetSystem.MyPlayer.UserID)
                     ___localPlayerInSlot[0] = true;
             return false;
         }
@@ -181,13 +197,13 @@ namespace GameJam.MorePlayers
     [HarmonyPatch]
     internal static class LobbyOnly
     {
-        // The test has no game settings, workshop downloads, bots, save transfer or countdown.
+        // Bot requests from other clients stay disabled, as do saves and countdowns.
         [HarmonyTargetMethods]
         internal static IEnumerable<MethodBase> Targets()
         {
             yield return AccessTools.DeclaredMethod(typeof(UIController), "SetMaxPlayerCount");
-            foreach (string name in new[] { "UpdateLobbyUI", "SetLobbyOption", "SaveLobbySettings",
-                "ReadRulesetData", "WriteRulesetData", "AddAI", "RPCRequestAISlot",
+            foreach (string name in new[] { "SetLobbyOption", "SaveLobbySettings",
+                "ReadRulesetData", "WriteRulesetData", "RPCRequestAISlot",
                 "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave" })
                 yield return AccessTools.DeclaredMethod(typeof(Lobby), name);
         }
