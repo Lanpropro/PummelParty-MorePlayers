@@ -30,31 +30,78 @@ namespace GameJam.MorePlayers
             }
         }
 
-        private static bool IsExchange(MinigameDefinition def)
+        // Match the installed build by ID and scene, never by a translated or user-supplied title.
+        internal static bool Supported(MinigameDefinition def)
         {
-            return def != null && !def.isWorkshop &&
-                ((def.minigameControllerPfbPath ?? "").IndexOf("PassTheBomb", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 (def.sceneName ?? "").IndexOf("PassTheBomb", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 (def.sceneName ?? "").IndexOf("ExplosiveExchange", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 def.minigameName == "Explosive Exchange");
+            if (def == null) return false;
+            if (def.isWorkshop)
+                return def.isInternalMod &&
+                    ((def.MinigameID == 515 && def.minigameNameToken == "PummelPunchMinigameName") ||
+                     (def.MinigameID == 512 && def.minigameNameToken == "FoggyFallMinigameName"));
+            switch (def.minigameID)
+            {
+                case 1: return def.sceneName == "CannonCircle_Scene";
+                case 7: return def.sceneName == "BulletDodge_Scene";
+                case 9: return def.sceneName == "BombKing_Scene";
+                case 16: return def.sceneName == "PassTheBomb_Scene";
+                case 18: return def.sceneName == "LaserLeap_Scene";
+                case 23: return def.sceneName == "BoxDrop_Scene";
+                case 26: return def.sceneName == "SpeedDemon_Scene";
+                case 39: return def.sceneName == "SpeedySpotlights_Scene";
+                default: return false;
+            }
         }
 
-        // Keep the original board action, load screen and handshake. Do not modify the ruleset
-        // or raise maxPlayers on unrelated definitions, including Workshop content.
+        private static bool Playing => IsTest && Supported(GameManager.CurrentMinigameDef);
+        internal static bool IsEditorTest => Playing && GameManager.CurrentMinigameDef.isWorkshop;
+
+        // The editor only prepares controllers whose IDs are in the native shortlist
+        // at board load. Use that same shortlist for the draw, including on refresh.
+        [HarmonyPostfix, HarmonyPatch(typeof(GameManager), "SelectPossibleMinigamesThisGame")]
+        private static void Prepare(List<MinigameDefinition> ___m_possibleMinigamesThisGameMasterList)
+        {
+            if (!IsTest) return;
+            var pool = ___m_possibleMinigamesThisGameMasterList;
+            pool.Clear();
+            GameManager.PossibleMinigameIDs.Clear();
+            foreach (var game in GameManager.GetMinigameList())
+            {
+                if (!Supported(game) || !game.enabled || !game.GetIsActive()) continue;
+                pool.Add(game);
+                GameManager.PossibleMinigameIDs.Add(game.MinigameID);
+            }
+            GameManager.RefreshPossibleMinigamesList();
+            Debug.Log("[MorePlayers] Prepared " + pool.Count + " minigames for rotation.");
+        }
+
         [HarmonyPrefix, HarmonyPatch(typeof(GameManager), "GetRandomMinigame")]
-        private static bool Select(ref MinigameDefinition __result)
+        private static bool Select(ref MinigameDefinition __result, List<MinigameDefinition> ___m_possibleMinigamesThisGame)
         {
             if (!IsTest) return true;
-            __result = GameManager.GetMinigameList().Find(IsExchange);
-            if (__result == null) Debug.LogError("[MorePlayers] Explosive Exchange unavailable; no fallback selected.");
-            else Debug.Log("[MorePlayers] Selected " + __result.minigameName + " for the board test.");
+            var remaining = ___m_possibleMinigamesThisGame;
+            if (remaining.Count == 0) GameManager.RefreshPossibleMinigamesList();
+            remaining.RemoveAll(game => !Supported(game) ||
+                (game.isWorkshop && game.minigameControllerPfbPath != "SimpleModController"));
+            if (remaining.Count == 0)
+            {
+                Debug.LogWarning("[MorePlayers] No enabled compatible minigames. Continuing board.");
+                __result = null;
+                return false;
+            }
+            var played = GameManager.LocalPlayedMinigameList;
+            int index = GameManager.rand.Next(remaining.Count);
+            if (remaining.Count > 1 && played.Count > 0 && remaining[index] == played[played.Count - 1])
+                index = (index + 1) % remaining.Count;
+            __result = remaining[index];
+            remaining.RemoveAt(index);
+            Debug.Log("[MorePlayers] Selected " + __result.minigameName + ", remaining=" + remaining.Count);
             return false;
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(MinigameDefinition), "GetRandomAlternateIndex")]
         private static bool OriginalScene(MinigameDefinition __instance, ref int __result)
         {
-            if (!IsTest || !IsExchange(__instance)) return true;
+            if (!IsTest || !Supported(__instance)) return true;
             __result = 0;
             return false;
         }
@@ -62,7 +109,7 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(MinigameLoadingScreen), "SetupPlayerStatus")]
         private static void StatusRows(List<UIMinigamePlayerStatus> ___m_playerUIList)
         {
-            if (!IsTest || !IsExchange(GameManager.CurrentMinigameDef)) return;
+            if (!Playing) return;
             var panel = (RectTransform)___m_playerUIList[0].transform.parent;
             var layout = panel.GetComponent<LayoutGroup>();
             if (layout != null) layout.enabled = false;
@@ -80,27 +127,39 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(MinigameController), "FindSpawnPoints")]
         private static void Spawns(MinigameController __instance)
         {
-            if (!(__instance is PassTheBombController) || !IsTest) return;
+            if (!Playing || GameManager.CurrentMinigameDef.isWorkshop) return;
             var points = __instance.SpawnPoints;
-            if (__instance.spawnPositionType != MinigameSpawnPositionType.Spread || points.Length < 2) return;
+            bool circle = __instance is CannonCircleController;
+            if (points.Length < 2 || points.Length >= Plugin.MatchSize ||
+                (!circle && __instance.spawnPositionType != MinigameSpawnPositionType.Spread)) return;
             var start = points[0];
             var end = points[points.Length - 1];
             var side = Vector3.Cross(Vector3.up, (end.position - start.position).normalized);
+            if (!circle && !NeedsOffset(Vector3.Distance(start.position, end.position), Plugin.MatchSize)) return;
+            var center = Vector3.zero;
+            if (circle)
+            {
+                foreach (var point in points) center += point.position;
+                center /= points.Length;
+            }
             var spread = new Transform[Plugin.MatchSize];
             for (int i = 0; i < spread.Length; i++)
             {
-                // Keep the rear row on the original line, clear of both stairwell railings.
-                var center = Vector3.Lerp(start.position, end.position, (float)i / (spread.Length - 1));
-                var target = i % 2 == 0 ? center + side * .8f : center;
+                var turn = circle ? Quaternion.AngleAxis(360f * i / spread.Length, Vector3.up) : Quaternion.identity;
+                var target = circle ? center + turn * (start.position - center) :
+                    Vector3.Lerp(start.position, end.position, (float)i / (spread.Length - 1)) +
+                        (i % 2 == 0 ? side * .8f : Vector3.zero);
                 var extra = new GameObject("MorePlayersSpawn" + i).transform;
                 extra.SetParent(start.parent, false);
-                extra.SetPositionAndRotation(target, start.rotation);
+                extra.SetPositionAndRotation(target, turn * start.rotation);
                 spread[i] = extra;
             }
             __instance.SpawnPoints = spread;
             __instance.spawnPositionType = MinigameSpawnPositionType.Default;
-            Debug.Log("[MorePlayers] Explosive Exchange: staggered " + spread.Length + " native spawn positions.");
+            Debug.Log("[MorePlayers] Expanded " + spread.Length + (circle ? " circular" : " staggered") + " spawn positions.");
         }
+
+        internal static bool NeedsOffset(float length, int count) => length < .8f * (count - 1);
 
         // Portal landings re-enable navigation. An agent can end up in the lower stairwell
         // before play starts, even when its assigned spawn is on the original line.
@@ -128,10 +187,12 @@ namespace GameJam.MorePlayers
             for (int i = original; i < times.Length; i++) times[i] = times[i % original];
         }
 
-        [HarmonyPrefix, HarmonyPatch(typeof(MinigameController), "InitializeMinigame")]
+        // SimpleModController bypasses base.InitializeMinigame, but registers here
+        // before it allocates health bars or spawns any editor players.
+        [HarmonyPostfix, HarmonyPatch(typeof(MinigameController), "OnNetInitialize")]
         private static void Scores(MinigameController __instance, ref UIMinigameScore[] ___uiScore)
         {
-            if (!(__instance is PassTheBombController) || !IsTest) return;
+            if (!Playing) return;
             Array.Resize(ref ___uiScore, Plugin.MatchSize);
             __instance.gameObject.AddComponent<ScoreZoom>();
             __instance.gameObject.AddComponent<ExtraPortraits>().Prepare();
@@ -140,7 +201,7 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(MinigameController), "OnPlayersReady")]
         private static void CaptureExtraPlayers(MinigameController __instance)
         {
-            if (!(__instance is PassTheBombController) || !IsTest) return;
+            if (!Playing) return;
             __instance.GetComponent<ExtraPortraits>().Capture(8);
             var local = __instance.players.Find(p => PlayerCue.IsHumanHere(p.GamePlayer));
             if (local != null) PlayerCue.Follow(local);
@@ -149,7 +210,7 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameScore), "Initialize")]
         private static void PortraitUVs(GamePlayer player, ref Rect[] ___m_portraitUVs)
         {
-            if (!IsTest || !(GameManager.Minigame is PassTheBombController) || player.GlobalID < 8) return;
+            if (!Playing || player.GlobalID < 8) return;
             if (___m_portraitUVs.Length == 8)
             {
                 Array.Resize(ref ___m_portraitUVs, Plugin.Seats);
@@ -160,7 +221,7 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(UIMinigameScore), "Start")]
         private static void ScoreLayout(UIMinigameScore __instance, GamePlayer ___m_player, TMPro.TextMeshProUGUI ___m_playerNameText)
         {
-            if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            if (!Playing) return;
             var portraits = GameManager.Minigame.GetComponent<ExtraPortraits>();
             portraits.Capture(0);
             __instance.portrait.texture = portraits.Atlas(___m_player.GlobalID);
@@ -174,7 +235,7 @@ namespace GameJam.MorePlayers
         private static void TeamRows(GameTeam team, ref int[] ___m_playerScoreValues,
             ref UIMinigameScore[] ___m_minigamePlayerScores)
         {
-            if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            if (!Playing) return;
             Array.Resize(ref ___m_playerScoreValues, Plugin.MatchSize);
             int count = team.GetTeamMemberCount();
             int native = ___m_minigamePlayerScores.Length;
@@ -192,7 +253,7 @@ namespace GameJam.MorePlayers
         private static void TeamLayout(UIMinigameScoreTeam __instance, GameTeam ___m_team,
             UIMinigameScore[] ___m_minigamePlayerScores)
         {
-            if (!IsTest || !(GameManager.Minigame is PassTheBombController)) return;
+            if (!Playing) return;
             ScoreRows.Team((RectTransform)__instance.transform, ___m_team, ___m_minigamePlayerScores);
         }
     }

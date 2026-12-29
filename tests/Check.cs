@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 81 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 85 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -177,6 +177,7 @@ namespace GameJam.MorePlayers
                 TestBoardPages();
                 TestScoreRows();
                 TestMinigameHud();
+                TestModSpawns();
                 TestRules();
                 TestSpeedTransition();
                 TestResults();
@@ -184,6 +185,83 @@ namespace GameJam.MorePlayers
                 TestSlots(active);
             }
             finally { harmony.UnpatchSelf(); }
+        }
+
+        static void TestModSpawns()
+        {
+            for (int n = 9; n <= 16; ++n)
+            {
+                float exact = .8f * (n - 1);
+                Assert(!MinigameEntry.NeedsOffset(exact, n) && MinigameEntry.NeedsOffset(exact - .01f, n),
+                    "Stagger only crowded native lines");
+                Assert(!MinigameEntry.NeedsOffset(24f, n) && !MinigameEntry.NeedsOffset(13f, n),
+                    "Keep native spacing in Bullet Barrage and Speedy Sabers");
+            }
+            ModPlayerSpawn Point(bool isShared)
+            {
+                var p = (ModPlayerSpawn)FormatterServices.GetUninitializedObject(typeof(ModPlayerSpawn));
+                p.SpawnUsageType = ModSpawnUsageType.InitialSpawn | ModSpawnUsageType.Respawn;
+                p.PlayerCountMask = ModPlayerCountMask.Eight;
+                p.AllowedPlayers = (ModAllowPlayerMask)255;
+                p.SharedSpawn = isShared;
+                p.LineLength = 6f;
+                return p;
+            }
+
+            // Enable only the editor-mode gate in this process. The actual game filters
+            // and the plugin's Harmony patches run against the same unmodified points.
+            bool Enable(bool original) => true;
+            var gate = AccessTools.PropertyGetter(typeof(MinigameEntry), "IsEditorTest");
+            var size = AccessTools.PropertySetter(typeof(Plugin), "MatchSize");
+            var patch = new Harmony("gamejam.moreplayers.offline.spawns");
+            var line = Point(true);
+            var shared = new[] { line }.ToList();
+            var individual = Enumerable.Range(0, 11).Select(i => Point(false)).ToList();
+            patch.Patch(gate, postfix: new HarmonyMethod(new Func<bool, bool>(Enable).Method));
+            try
+            {
+                for (int n = 9; n <= 16; ++n)
+                {
+                    size.Invoke(null, new object[] { n });
+                    foreach (var shape in new[] { ModPlayerSpawnShape.Circle, ModPlayerSpawnShape.Line })
+                    {
+                        line.SpawnShape = shape;
+                        var points = ModPlayerSpawn.FilterSpawnsForPlayerCount(n, shared);
+                        Assert(points.Count == 1, "Shared editor start");
+                        for (int i = 0; i < n; i++)
+                            Assert(ModPlayerSpawn.FilterSpawnPointsPlayerIndex(i, points).Count == 1, "Seat " + i);
+                    }
+                    Assert(ModPlayerSpawn.FilterSpawnsForPlayerCount(n, individual).Count == (n <= 11 ? 11 : 0),
+                        "Do not reuse independent starts");
+                    var respawn = Point(false);
+                    respawn.SpawnUsageType = ModSpawnUsageType.Respawn;
+                    var reserved = Point(false);
+                    reserved.AllowedPlayers = ModAllowPlayerMask.PlayerOne;
+                    Assert(!ModSpawns.CanStart(new[] { line, reserved }.ToList(), n), "Do not bypass dedicated starts");
+                    reserved.SpawnUsageType = ModSpawnUsageType.Respawn;
+                    var mixed = new[] { respawn, reserved }.ToList();
+                    Assert(ReferenceEquals(ModPlayerSpawn.FilterSpawnPointsPlayerIndex(n - 1, mixed).Single(), respawn),
+                        "Only unrestricted respawns are available to extra seats");
+                    var start = Enumerable.Range(0, n).Select(i => UnityEngine.Vector3.right * (6f * i / (n - 1))).ToArray();
+                    ModSpawns.Stagger(line, start, UnityEngine.Vector3.forward, p => p.x < 5f);
+                    Assert(start.All(p => p.z == 0), "One blocked landing cancels the entire second row");
+                    ModSpawns.Stagger(line, start, UnityEngine.Vector3.forward, p => true);
+                    for (int i = 0; i < n; i++)
+                        Assert(start[i].z == (i % 2) * .8f && start[i].x == 6f * i / (n - 1), "Keep line coordinates");
+                }
+                line.LineLength = 12f;
+                var wide = new UnityEngine.Vector3[16];
+                ModSpawns.Stagger(line, wide, UnityEngine.Vector3.forward, p => true);
+                Assert(wide.All(p => p.z == 0), "Leave the original line at exactly one player diameter");
+                Assert(line.PlayerCountMask == ModPlayerCountMask.Eight && (int)line.AllowedPlayers == 255, "No mask changes");
+            }
+            finally
+            {
+                patch.UnpatchSelf();
+                size.Invoke(null, new object[] { 0 });
+            }
+            Assert(ModPlayerSpawn.FilterSpawnsForPlayerCount(16, shared).Count == 0, "Native filter outside editor match");
+            System.Console.WriteLine("PASS 9-16 editor spawn masks, respawns, independent limits and safe staggered lines");
         }
 
         static void TestSpeedTransition()
