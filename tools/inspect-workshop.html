@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>小游戏扩容预筛 · MorePlayers</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#162c33;--muted:#526871;--line:#dce4e4;--accent:#00695f}
+body{margin:0;background:#f3f6f5;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1430px;margin:auto;padding:32px clamp(16px,4vw,58px)}
+header,.toolbar,.stats,nav,.seat,.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.top{justify-content:space-between}
+.top{color:var(--muted);font-size:13px;padding-bottom:18px}
+.top b{color:var(--accent);font-weight:750;font-size:14px;letter-spacing:1px}
+h1{font-size:clamp(25px,3vw,35px);margin:0;line-height:1.4}
+p{margin:5px 0;color:var(--muted)}
+nav{gap:4px;background:#e3eae8;border-radius:10px;padding:4px}
+button,select,input{font:inherit;color:inherit;border:1px solid var(--line);background:white;border-radius:7px;padding:8px 13px;min-height:40px;cursor:pointer}
+input{cursor:text;flex:1;min-width:210px}
+button:hover{border-color:#60998c;background:#e8f5f1}
+nav button{background:none;min-height:35px;padding:3px 9px;width:38px;border-color:transparent;font-weight:650}
+nav [aria-pressed=true]{color:white;background:var(--accent)}
+.stats{background:#17343b;color:#fafffb;padding:22px 1%;margin:20px 0 14px;border-radius:14px;gap:0}
+.stats div{padding:0 2.8%;flex:1;border-right:1px solid #ffffff29}
+.stats div:last-child{border:none}
+.stats b{font-size:34px;line-height:1.3;display:block}
+.stats small{color:#bcd1cf}
+.stats div:nth-child(2) b{color:#92e9bb}
+.stats div:nth-child(3) b{color:#ffd691}
+details{padding:0 4px 8px;color:var(--muted);font-size:13px}
+summary{color:var(--accent);cursor:pointer;font-weight:650}
+.toolbar{margin:14px 0;gap:8px}
+section{border:1px solid var(--line);background:white;border-radius:12px;overflow:hidden}
+table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
+th{font-size:13px;background:#e9efee;padding:11px 14px;color:#395359}
+td{padding:14px;vertical-align:middle;border-top:1px solid #e6eceb;overflow-wrap:anywhere}
+th:first-child{width:22%}th:nth-child(2){width:22%}th:nth-child(3){width:17%}th:nth-child(4){width:11%}th:nth-child(5){width:16%}
+tbody tr:hover{background:#f3f9f7}
+td strong{display:block;font-size:15px}
+small{font-size:12px;color:var(--muted);display:block;margin-top:3px}
+.badge{font-size:12px;font-weight:650;padding:3px 8px;border-radius:5px;display:inline-block;color:#086553;background:#dff5ea}
+.review{color:#6d520d;background:#fcf1d3}.gap{color:#9d4421;background:#fcebe3}.skip{color:#525d62;background:#e9ecee}
+#count{margin-right:auto;min-width:128px}
+.seat{gap:8px;flex-wrap:nowrap}
+svg{display:block;width:42px;flex:none}
+#empty{padding:34px;text-align:center}
+footer{color:var(--muted);font-size:12px;margin:14px 0}
+@media(max-width:1070px){.seat svg{display:none}td,th{padding:11px 9px}}
+@media(max-width:800px){
+ main{padding:18px 12px}.stats div{flex:none;width:50%;padding:8px 14px}.stats{padding:7px}.stats div:nth-child(2){border:none}.stats b{font-size:28px}
+ nav{gap:1px}nav button{width:33px;padding:2px}.toolbar{gap:5px}#count{width:100%}
+ table,tbody,td{display:block}thead{display:none}
+ tr{display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:15px;border-bottom:1px solid var(--line)}
+ td{border:0;padding:0}td:first-child,td:nth-child(2){grid-column:span 2}
+ td:nth-child(n+3):before{content:attr(data-field);display:block;color:var(--muted);font-size:12px}
+ .seat svg{display:block}.top{gap:5px}select,input,button{padding:7px}input{min-width:160px}}
+</style>
+<main>
+<div class="top"><b>MOREPLAYERS · PUMMEL PARTY</b><span>本机快照　__DATE__　·　游戏 1.14.1k</span></div>
+<header><div><h1>小游戏扩容预筛</h1><p>只读分析编辑器关卡。候选仍需实机验证，未自动启用任何作品。</p></div>
+<div><small>预计参加人数</small><nav id="players" aria-label="预计参加人数"></nav></div></header>
+<div class="stats" id="stats" aria-live="polite"></div>
+<details><summary>如何判断候选与起点缺口</summary>
+<p>按原版 8 人配置筛选起点。只有单轮限时、共用一个等距直线或圆周起点、前八席均可使用、复活点无限定且来源一致的关卡进入候选。原版只提供到第八席的配置，仍需插件扩展。</p>
+<p>直线间距为长度 ÷（人数 − 1），圆周间距按相邻两点的直线距离估算。点位图展示原版等距分布。按插件的 0.8 单位直径预警，未计入碰撞、错排和地形。独立起点不足显示差额，限定编号需单独检查分组、角色和赛道。</p>
+<p>复活点独立统计。导航组件数不能证明 AI 会操作或能抵达终点。只检查 MainScene.scene 的静态启用状态，无法覆盖动态生成物体、作者脚本、终点触发、奖励与联机同步。未知结构跳过。</p></details>
+<div class="toolbar">
+<strong id="count" aria-live="polite"></strong>
+<input type="search" placeholder="搜索名称或作品 ID" aria-label="搜索名称或作品 ID" id="search">
+<select id="source" aria-label="来源"><option value="">全部来源</option><option>内置</option><option>工坊</option></select>
+<select id="status" aria-label="预筛结果"><option value="">全部结果</option><option value="ready">优先候选</option><option value="review">专项核对</option><option value="gap">起点缺口</option><option value="skip">已跳过</option></select>
+<button id="reset">清除筛选</button></div>
+<section>
+<table><thead><tr><th>关卡 / 来源</th><th>预筛结果与风险</th><th>开局分布</th><th>重生</th><th>结束与排名</th><th>AI 导航</th></tr></thead><tbody id="list"></tbody></table>
+<p id="empty" hidden>没有符合当前筛选条件的关卡。</p>
+</section>
+<footer id="foot"></footer>
+</main>
+<script id="records" type="application/json">__RECORDS__</script>
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const games=JSON.parse(el('records').textContent)
+const labels={ready:'优先候选',review:'专项核对',gap:'起点缺口',skip:'已跳过'}
+let n=16
+function spacing(r){
+ return r.shape==='等距直线'?r.extent/(n-1):2*r.extent*Math.sin(Math.PI/n)
+}
+function classify(r){
+ if(r.skipped)return ['skip','未知格式、资料缺失或无法读取']
+ if(r.mismatch)return ['review','安装来源与内置标记不一致']
+ if(r.maxPlayers!==8)return ['review','原作者标注上限少于八人']
+ if(r.shape==='限定编号')return ['review','需要核对赛道或角色绑定']
+ if(r.shape==='独立起点'||!r.count)return r.count<n ? ['gap','还缺 '+(n-r.count)+' 个独立起点'] : ['review','数量足够，需验证排位和碰撞']
+ if(!(r.extent>0))return ['review','需检查重叠及场地边界']
+ if(!r.duration)return ['review','无计时兜底，需验证结束条件']
+ if(r.rounds>1)return ['review','需验证每轮重置与计分']
+ if(r.revive&&(!r.respawns||r.bound))return ['review','复活点缺失或限制玩家']
+ if(spacing(r)<.8){
+   if(r.shape==='等距圆周')return ['ready','圆周间距偏小，需查碰撞']
+   return ['ready',spacing(r)<.4?'错排两行仍有重叠风险':'需检查能否安全错排']
+ }
+ return ['ready',r.revive?'需验证复活与计分':'需验证淘汰与计分']
+}
+function diagram(r){
+ if(!r.extent)return r.shape+'<small>'+r.count+' 个起点</small>'
+ const line=r.shape==='等距直线'
+ const distance=spacing(r)
+ let dots=''
+ for(let i=0;i<n;i++){
+   const t=i*2*Math.PI/n,x=line?2+i*38/(n-1):21+17*Math.cos(t),y=line?21:21+17*Math.sin(t)
+   dots+='<circle cx="'+x+'" cy="'+y+'" r="'+(line?1.1:2.2)+'" fill="'+(i<8?'#087f73':'#c57d1d')+'"/>'
+ }
+ return '<div class="seat"><svg viewBox="0 0 42 42" aria-hidden="true">'+dots+'</svg><div>'+r.shape+'<small>间距约 '+distance.toFixed(2)+'</small></div></div>'
+}
+function render(){
+ const rows=games.map(r=>{const [state,note]=classify(r);return {...r,state,note,origin:r.internal?'内置':'工坊'}})
+ const count=(kind,origin)=>rows.filter(r=>(!kind||r.state===kind)&&(!origin||r.origin===origin)).length
+ const summary=[['本机关卡',rows.length,'内置 '+count('','内置')+'　工坊 '+count('','工坊')],
+ ['优先候选',count('ready'),'内置 '+count('ready','内置')+'　工坊 '+count('ready','工坊')],
+ [n+' 人起点缺口',count('gap'),'按独立起点数量估算'],['专项核对',count('review'),'另有 '+count('skip')+' 项跳过']]
+ el('stats').innerHTML=summary.map(([title,k,sub])=>'<div>'+title+'<b>'+k+'</b><small>'+sub+'</small></div>').join('')
+ const query=el('search').value.trim().toLowerCase()
+ const visible=rows.filter(r=>(!el('source').value||el('source').value===r.origin)&&
+   (!el('status').value||el('status').value===r.state)&&(r.name.toLowerCase().includes(query)||r.id.includes(query)))
+ const order=Object.keys(labels)
+ visible.sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state)||b.internal-a.internal||a.name.localeCompare(b.name))
+ el('count').textContent='显示 '+visible.length+' / '+rows.length+' 款'
+ el('empty').hidden=visible.length!==0
+ el('list').replaceChildren()
+ for(const r of visible){
+   const tr=el('list').insertRow()
+   const first=tr.insertCell()
+   const name=document.createElement('strong')
+   name.textContent=r.name
+   first.append(name)
+   const sub=document.createElement('small')
+   sub.textContent=r.origin+' · '+r.id+(r.limit?' · 标注 '+r.limit+' 人':'')
+   first.append(sub)
+   tr.insertCell().innerHTML='<span class="badge '+r.state+'">'+labels[r.state]+'</span><small>'+r.note+'</small>'
+   const cols=r.skipped?['—','—','—','—']:[diagram(r),
+    (r.revive?'开启':'关闭')+'<small>'+r.respawns+' 个点'+(r.bound?' · 限编号':'')+'</small>',
+    r.rounds+' 轮 · '+(r.duration?r.duration+' 秒':'无限时')+'<small>'+r.end.join('或')+' / '+r.ranking+'</small>',
+    r.ai+' 个节点<small>'+r.camera+'</small>']
+   cols.forEach((v,i)=>{const cell=tr.insertCell();cell.dataset.field=['开局分布','重生','结束与排名','AI 导航'][i];cell.innerHTML=v})
+ }
+ for(const b of el('players').children)b.setAttribute('aria-pressed',Number(b.textContent)===n)
+ el('foot').textContent='静态启用的出生组件 '+games.reduce((s,r)=>s+(r.total||0),0)+' 个　·　示意图中青色为前八席，橙色为扩展席位。订阅内容变动后需重新运行检查工具。'
+}
+for(let i=9;i<=16;i++){
+ const b=document.createElement('button')
+ b.textContent=i
+ b.onclick=()=>{n=i;render()}
+ el('players').append(b)
+}
+for(const id of ['search','source','status'])el(id).oninput=render
+el('reset').onclick=()=>{for(const id of ['search','source','status'])el(id).value='';render()}
+render()
+</script>
+</html>
