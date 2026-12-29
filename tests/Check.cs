@@ -228,7 +228,9 @@ namespace GameJam.MorePlayers
                     Math.Abs(centers.Sum()) < .001f, "Shared goal defenders");
             }
             Assert(MinigameEntry.WorkshopVersion(0) == 0 && MinigameEntry.WorkshopVersion(515) == 0 &&
-                MinigameEntry.WorkshopVersion(2900065504UL) == 0 && MinigameEntry.WorkshopVersion(2935876160UL) == 1781352141u, "Known external versions only");
+                MinigameEntry.WorkshopVersion(2900065504UL) == 0 && MinigameEntry.WorkshopVersion(2901164177UL) == 0 &&
+                MinigameEntry.WorkshopVersion(2901096765UL) == 0 && MinigameEntry.WorkshopVersion(2901522748UL) == 0 &&
+                MinigameEntry.WorkshopVersion(2935876160UL) == 1781352141u, "Known external versions only");
             System.Console.WriteLine("PASS 9-16 player lanes, platforms, grids, team defenders and Workshop gate");
         }
 
@@ -289,6 +291,67 @@ namespace GameJam.MorePlayers
                     Assert(positions.Take(assigned).SequenceEqual(saved) && positions.Distinct().Count() == n,
                         "Fill only missing positions on the authored layout");
                 }
+            }
+
+            var workshop = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
+            workshop.isWorkshop = true;
+            workshop.publishedFileId = 2899049938UL;
+            var pool = Enumerable.Range(0, 11).Select(_ => Point(false)).ToList();
+            Assert(ModSpawns.ExtraPoints(workshop, pool), "Workshop open points");
+            pool[0].AllowedPlayers = (ModAllowPlayerMask)1;
+            Assert(!ModSpawns.ExtraPoints(workshop, pool), "Block mixed points");
+            workshop.publishedFileId = 2900244750UL;
+            pool = Enumerable.Range(0, 8).Select(i =>
+            {
+                var p = Point(false);
+                p.AllowedPlayers = (ModAllowPlayerMask)(1 << i);
+                return p;
+            }).ToList();
+            Assert(ModSpawns.ExtraPoints(workshop, pool), "Reviewed fixed slots");
+            pool[0].AllowedPlayers = pool[1].AllowedPlayers;
+            Assert(!ModSpawns.ExtraPoints(workshop, pool), "Reject repeated slot");
+            for (int n = 9; n <= 16; ++n)
+            {
+                for (int count = 8; count < n; count++)
+                {
+                    var pos = new UnityEngine.Vector3[n];
+                    var rot = Enumerable.Repeat(UnityEngine.Quaternion.identity, n).ToArray();
+                    for (int j = 0; j < count; j++) pos[j] = new UnityEngine.Vector3(j * 3, 1, 3);
+                    var original = pos.Take(count).ToArray();
+                    ModSpawns.Nearby(count, pos, rot, (from, p) => p.z > 3);
+                    Assert(pos.Take(count).SequenceEqual(original) && pos.Distinct().Count() == n &&
+                        pos.Skip(count).All(p => p.z > 3), "Only safe adjacent points");
+                    ModSpawns.Nearby(count, pos, rot, (from, p) => false);
+                    Assert(pos.Skip(count).All(p => original.Contains(p)), "Fallback keeps authored floor");
+                }
+                for (int shuffle = 0; shuffle < 8; shuffle++)
+                {
+                    var ledge = new UnityEngine.Vector3[n];
+                    for (int i = 0; i < 8; ++i)
+                        ledge[i] = new UnityEngine.Vector3(-7 + (i * 3 + shuffle) % 8 * 2, 23, -.75f);
+                    ModSpawns.Ledge(ledge, Enumerable.Repeat(UnityEngine.Quaternion.identity, n).ToArray());
+                    var sorted = ledge.Select(p => p.x).OrderBy(x => x).ToArray();
+                    Assert(sorted.First() == -7 && sorted.Last() == 7 && ledge.All(p => p.y == 23) &&
+                        sorted.Zip(sorted.Skip(1), (a,b) => b - a).Min() >= .93f, "Shuffled ledge");
+                }
+                var rows = new UnityEngine.Vector3[n];
+                for (int i = 0; i < 8; ++i)
+                    rows[i] = new UnityEngine.Vector3((i % 4) * 2f, 1, (i / 4) * 1.5f);
+                ModSpawns.SpreadRows(rows, Enumerable.Repeat(UnityEngine.Quaternion.identity, n).ToArray());
+                Assert(rows.Count(p => p.z == 0) == (n + 1) / 2 &&
+                    rows.All(p => p.y == 1 && p.x >= 0 && p.x <= 6), "Preserve the two starting lines");
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < i; ++j)
+                        Assert((rows[i] - rows[j]).magnitude >= .85f, "Row clearance");
+                var circle = Enumerable.Range(0, n).Select(i => new UnityEngine.Vector3(
+                    3f + (float)Math.Cos(2 * Math.PI * i / n), 1, (float)Math.Sin(2 * Math.PI * i / n))).ToArray();
+                var saved = circle.ToArray();
+                ModSpawns.WidenCircle(circle, p => p.z >= 0);
+                Assert(saved.SequenceEqual(circle), "Blocked circle unchanged");
+                ModSpawns.WidenCircle(circle, p => true);
+                for (int i = 0; i < n; ++i)
+                    Assert((circle[i] - circle[(i + 1) % n]).magnitude >= .8f &&
+                        (circle[i] - new UnityEngine.Vector3(3,1,0)).magnitude <= 2.1f, "Safe circle spacing");
             }
 
             // Enable only the editor-mode gate in this process. The actual game filters

@@ -24,6 +24,19 @@ namespace GameJam.MorePlayers
                 case 2905298708UL: return 1672413610; // Rising Lava - Factory
                 case 3220815318UL: return 1712988101; // Foggy Fall HARD Mode
                 case 2901260873UL: return 1671366868; // Mine Runner
+                case 2899218509UL: return 1670532144; // Spooky Standoff
+                case 2899186846UL: return 1671030332; // Pummel Punch but better
+                case 2899049938UL: return 1672963372; // Pummel Punch IN SPACE
+                case 3119454304UL: return 1703188705; // House hunting
+                case 2904196647UL: return 1671685440; // Ice Age Show Down
+                case 2904627164UL: return 1674166347; // Forge King
+                case 2900922608UL: return 1670879973; // Platform parkour
+                case 2899263118UL: return 1670541200; // Graffiti Leapers
+                case 2903345451UL: return 1671896099; // Plinko Party
+                case 2900987834UL: return 1671411841; // Cube Rodeo
+                case 2900244750UL: return 1670772033; // Castle Run
+                case 2907386216UL: return 1682121035; // Stairway to hell
+                case 2900060318UL: return 1679938336; // Booksquish
                 default: return 0;
             }
         }
