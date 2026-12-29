@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 79 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 80 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -306,6 +306,12 @@ namespace GameJam.MorePlayers
             GameManager.TeamMode = 1;
             size.Invoke(null, new object[] { 16 });
             board.Invoke(null, new object[] { true });
+            for (int count = 1; count <= 15; ++count)
+            {
+                int width = count;
+                Results.TeamWidth(ref width);
+                Assert(width == Math.Max(3, count), "Room for team rewards");
+            }
             for (int teams = 2; teams <= 4; teams++)
             {
                 // No cosmetic database in the fixture. Use native membership and scoring with one large team.
@@ -327,6 +333,9 @@ namespace GameJam.MorePlayers
             AccessTools.Field(typeof(GameManager), "m_players").SetValue(null, null);
             GameManager.TeamMode = 0;
             board.Invoke(null, new object[] { false });
+            int originalWidth = 1;
+            Results.TeamWidth(ref originalWidth);
+            Assert(originalWidth == 1, "Keep original team width when inactive");
             size.Invoke(null, new object[] { 0 });
             System.Console.WriteLine("PASS result layout, turn order capacity, 8-16 player rewards, ties and 2-4 team rewards");
         }

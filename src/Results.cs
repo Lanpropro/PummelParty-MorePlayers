@@ -80,7 +80,14 @@ namespace GameJam.MorePlayers
         {
             if (!Plugin.BoardTest) return;
             int n = Plugin.MatchSize;
-            float ratio = 8f / n;
+            int columns = n;
+            if (GameManager.PlayingTeamMode)
+            {
+                columns = 0;
+                foreach (var team in GameManager.GetActiveTeams())
+                    columns += TeamColumns(team.GetTeamMemberCount());
+            }
+            float ratio = 8f / columns;
             Array.Resize(ref __instance.offsetScale, n);
             var native = __instance.offsetScale[7];
             __instance.offsetScale[n - 1] = new ResultUIOffsetScale { offset = native.offset * ratio, scale = native.scale * ratio };
@@ -101,6 +108,15 @@ namespace GameJam.MorePlayers
             foreach (var team in GameManager.GetActiveTeams())
                 max = Math.Max(max, team.GetTeamMemberCount());
             Expand(ref ___m_playerUIs, max);
+        }
+
+        // Leave space for the name in the centre and both native rewards on the right.
+        internal static int TeamColumns(int members) => Math.Max(3, members);
+
+        [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultsTeamResult), "SetSize")]
+        internal static void TeamWidth(ref int players)
+        {
+            if (Plugin.BoardTest) players = TeamColumns(players);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultsPlayerResult), "SetPlacement")]
