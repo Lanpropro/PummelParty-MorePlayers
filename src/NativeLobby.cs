@@ -19,6 +19,7 @@ namespace GameJam.MorePlayers
         private static readonly TMP_Dropdown.OptionData Invite = new TMP_Dropdown.OptionData("仅限邀请 · 9–16人");
         private static UIController ui;
         private static BasicButtonBase loadSave;
+        private static bool? friends;
 
         internal static void ConfigureRoomTypes(UIController controller)
         {
@@ -77,12 +78,15 @@ namespace GameJam.MorePlayers
                 LobbyRules.Initialize(lobby, (TMP_Text)OptionText.GetValue(tabs[(int)LobbyOption.TeamMode]));
                 foreach (var option in new[] { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength })
                     ui.SetLobbyOption(option, lobby.GetLobbyOption(option));
-                if (NetSystem.IsServer)
-                {
-                    var mode = tabs[(int)LobbyOption.GameMode];
-                    mode.SetInteractable(true);
-                    ShowMode(mode);
-                }
+            }
+            bool multiplayer = !NetSystem.IsServer || NetSystem.PlayerCount > 1;
+            if (friends != multiplayer)
+            {
+                friends = multiplayer;
+                if (multiplayer) LobbyRules.ResetMode();
+                var mode = ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.GameMode];
+                mode.SetInteractable(!multiplayer);
+                ShowMode(mode);
                 lobby.UpdateAddAIButton();
             }
             if (!NetSystem.IsServer) LobbyRules.SyncGuest(lobby);
@@ -96,7 +100,8 @@ namespace GameJam.MorePlayers
         internal static void ShowMode(LobbyOptionTab tab)
         {
             var label = (TMP_Text)OptionText.GetValue(tab);
-            label.text = LobbyRules.IncludeWorkshop ? "棋盘 + 工坊" : "棋盘 · 原版";
+            label.text = friends == true ? "好友 · 原版" : LobbyRules.DuoMode ? "双人连动" :
+                LobbyRules.IncludeWorkshop ? "棋盘 + 工坊" : "棋盘 · 原版";
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(LobbyOptionTab), "IncrementOption")]
@@ -128,7 +133,7 @@ namespace GameJam.MorePlayers
                 bool present = i < NetSystem.PlayerCount;
                 ui.connection_slots[i].SetStatus(present, present ? NetSystem.GetPlayerAtIndex(i).Name : "");
             }
-            ui.SetStartGameButtonState(Plugin.SoloHostWithBots(lobby) && LobbyRules.CanStart(lobby)
+            ui.SetStartGameButtonState(Plugin.CanHostMatch(lobby) && LobbyRules.CanStart(lobby)
                 ? ButtonState.Enabled : ButtonState.Disabled);
             ui.SetMinigameSettingsButtonState(ButtonState.Disabled);
             ui.SetInviteButtonState(Plugin.HostPending ? ButtonState.Disabled : ButtonState.Enabled);
@@ -174,6 +179,7 @@ namespace GameJam.MorePlayers
             }
             ui = null;
             loadSave = null;
+            friends = null;
         }
     }
 }

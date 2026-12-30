@@ -12,6 +12,13 @@ namespace GameJam.MorePlayers
     {
         internal static int TeamCount { get; private set; }
         internal static bool IncludeWorkshop { get; private set; }
+        internal static bool DuoMode { get; private set; }
+
+        internal static void ResetMode()
+        {
+            IncludeWorkshop = DuoMode = false;
+        }
+
         private static int MaxTeams => Math.Min(4, GameManager.GetGameTeamCount());
         private static TMP_Text teamText;
         private static bool initialized, changing;
@@ -47,7 +54,7 @@ namespace GameJam.MorePlayers
             GameManager.lobbyOptions[(int)LobbyOption.Map] = oldMapOption;
             GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = oldTeamOption;
             initialized = false;
-            IncludeWorkshop = false;
+            ResetMode();
             TeamCount = 0;
             teamText = null;
             oldMap = null;
@@ -63,6 +70,8 @@ namespace GameJam.MorePlayers
         internal static void SyncGuest(Lobby lobby)
         {
             ulong map = NativeMap(lobby.GetLobbyOption(LobbyOption.Map));
+            GameManager.lobbyOptions[(int)LobbyOption.Map] = map;
+            GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = lobby.GetLobbyOption(LobbyOption.TeamMode);
             if (GameManager.CurMap != GameManager.GetMapAtIndex(map))
                 lobby.UIController.SetLobbyOption(LobbyOption.Map, map);
             int count = 0;
@@ -100,8 +109,13 @@ namespace GameJam.MorePlayers
         {
             if (tab.lobbyOption == LobbyOption.GameMode)
             {
-                IncludeWorkshop = !IncludeWorkshop;
+                if (NetSystem.PlayerCount != 1) return;
+                int mode = IncludeWorkshop ? 1 : DuoMode ? 2 : 0;
+                mode = (mode + (right ? 1 : 2)) % 3;
+                IncludeWorkshop = mode == 1;
+                DuoMode = mode == 2;
                 NativeLobby.ShowMode(tab);
+                lobby.UpdateAddAIButton();
                 return;
             }
             if (tab.lobbyOption == LobbyOption.Map)
@@ -133,17 +147,19 @@ namespace GameJam.MorePlayers
         {
             if (GameManager.partyGameMode != PartyGameMode.BoardGame ||
                 GameManager.CurMap == null || GameManager.CurMap.isWorkshop) return false;
-            if (TeamCount == 0) return GameManager.PlayingSoloMode;
+            if (TeamCount == 0) return !DuoMode && GameManager.PlayingSoloMode;
             if (!GameManager.PlayingTeamMode || TeamCount < 2 || TeamCount > MaxTeams ||
                 GameManager.GetActiveGameTeamCount() != TeamCount) return false;
             int members = 0;
+            bool hasPair = false;
             for (int i = 0; i < TeamCount; ++i)
             {
                 int count = GameManager.GetGameTeamAtIndex(i).GetTeamMemberCount();
                 if (count == 0) return false;
+                hasPair |= count == 2;
                 members += count;
             }
-            return members == lobby.GetActiveCount();
+            return members == lobby.GetActiveCount() && (!DuoMode || hasPair);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMultiplayerLobbySlot), "GetNextTeam")]

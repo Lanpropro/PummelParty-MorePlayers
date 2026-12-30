@@ -168,8 +168,7 @@ namespace GameJam.MorePlayers
             if (Plugin.BoardTest)
             {
                 if (buttonEvent != MainMenuButtonEventType.CancelStartGameCountdown) return false;
-                Plugin.CancelBoard();
-                return true;
+                return NetSystem.IsServer;
             }
             switch (buttonEvent)
             {
@@ -190,6 +189,33 @@ namespace GameJam.MorePlayers
             }
         }
 
+        [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "RPCStartCountdown")]
+        internal static bool GuestStart(Lobby __instance, NetPlayer sender)
+        {
+            if (!Plugin.Active) return true;
+            if (NetSystem.IsServer || Plugin.Closing || Plugin.BoardTest || sender != NetSystem.ServerPlayer ||
+                NetSystem.MyPlayer == null || !Plugin.HasTestSlots(__instance) || Plugin.MySeat(__instance) < 0)
+                return false;
+            Plugin.BeginGuestCountdown(__instance);
+            return true;
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(Lobby), "CancelCountdown")]
+        private static void CountdownCancelled() => Plugin.CancelBoard();
+
+        [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "PlayerDisconnected")]
+        private static void CancelOnLeave(Lobby __instance, bool ___level_load_waiting)
+        {
+            if (Plugin.FriendsMatch && NetSystem.IsServer && !___level_load_waiting)
+                __instance.CancelCountdown();
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "RPCShowLoadScreen")]
+        private static void Loading()
+        {
+            if (Plugin.FriendsMatch && !NetSystem.IsServer) NativeLobby.Restore();
+        }
+
         [HarmonyPrefix, HarmonyPatch(typeof(Lobby), "Update")]
         private static bool Tick(Lobby __instance, bool ___dirty, bool[] ___localPlayerInSlot,
             ref bool ___level_load_waiting, float ___level_load_time, string ___level_to_load)
@@ -198,7 +224,12 @@ namespace GameJam.MorePlayers
             if (Plugin.Closing || NetSystem.MyPlayer == null) return false;
             if (Plugin.BoardTest)
             {
-                if (___level_load_waiting && UnityEngine.Time.time > ___level_load_time)
+                if (!NetSystem.IsServer)
+                {
+                    if (___dirty) __instance.UpdatePlayers();
+                    Plugin.RefreshGuest(__instance);
+                }
+                else if (___level_load_waiting && UnityEngine.Time.time > ___level_load_time)
                 {
                     ___level_load_waiting = false;
                     NativeLobby.Restore();
@@ -235,7 +266,7 @@ namespace GameJam.MorePlayers
             yield return AccessTools.DeclaredMethod(typeof(UIController), "SetMaxPlayerCount");
             foreach (string name in new[] { "SetLobbyOption", "SaveLobbySettings",
                 "ReadRulesetData", "WriteRulesetData", "RPCRequestAISlot",
-                "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave" })
+                "BeginCountdown", "LoadLevel", "LoadSave" })
                 yield return AccessTools.DeclaredMethod(typeof(Lobby), name);
         }
 
@@ -245,8 +276,23 @@ namespace GameJam.MorePlayers
             if (!Plugin.Active) return true;
             if (__originalMethod == null) return false;
             if (!Plugin.BoardTest) return LobbyRules.AllowOption(__originalMethod);
-            return __originalMethod.Name == "BeginCountdown" || __originalMethod.Name == "LoadLevel";
+            return __originalMethod.Name == "BeginCountdown" || (NetSystem.IsServer && __originalMethod.Name == "LoadLevel");
         }
+    }
+
+    [HarmonyPatch]
+    internal static class RosterLock
+    {
+        [HarmonyTargetMethods]
+        internal static IEnumerable<MethodBase> Targets()
+        {
+            foreach (var method in typeof(Lobby).GetMethods(BindingFlags.Public | BindingFlags.Instance))
+                if (method.Name.StartsWith("RPCRequestSlot", StringComparison.Ordinal) || method.Name == "RPCLeaveSlot")
+                    yield return method;
+        }
+
+        [HarmonyPrefix]
+        internal static bool Editable() => !Plugin.BoardTest;
     }
 
     [HarmonyPatch]

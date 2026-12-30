@@ -73,14 +73,14 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(UIPauseScreen), "ShowScreen")]
         private static void SpeedHint(TextMeshProUGUI ___m_titleText)
         {
-            if (!Plugin.BoardTest || !NetSystem.IsServer || GameManager.Minigame != null) return;
+            if (!Plugin.BoardTest || Plugin.FriendsMatch || !NetSystem.IsServer || GameManager.Minigame != null) return;
             pauseTitle = ___m_titleText;
             pauseTitle.text = Label;
         }
 
         internal static void Change(int direction)
         {
-            if (!Plugin.BoardTest || !NetSystem.IsServer || GameManager.Board == null || GameManager.Minigame != null) return;
+            if (!Plugin.BoardTest || Plugin.FriendsMatch || !NetSystem.IsServer || GameManager.Board == null || GameManager.Minigame != null) return;
             index = direction == 0 ? 0 : Mathf.Clamp(index + direction, 0, Rates.Length - 1);
             if (GameManager.IsGamePaused)
             {
@@ -114,6 +114,7 @@ namespace GameJam.MorePlayers
 
         internal static void Tick()
         {
+            if (Plugin.FriendsMatch) return;
             if (speedHint != null && speedHint.gameObject.activeSelf && Time.unscaledTime >= hideHintAt)
                 speedHint.gameObject.SetActive(false);
             var board = GameManager.Board;

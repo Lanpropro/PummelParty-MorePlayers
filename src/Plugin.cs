@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.7.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,7 +17,7 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.6.0";
+        internal const string Version = "0.7.0";
         internal const int Seats = 16;
         internal static int MatchSize { get; private set; }
         internal static bool SupportsSize(int count) => count >= 9 && count <= Seats;
@@ -25,6 +25,7 @@ namespace GameJam.MorePlayers
         internal const string Tag = "-GJLobby-";
         internal static bool Active { get; private set; }
         internal static bool BoardTest { get; private set; }
+        internal static bool FriendsMatch { get; private set; }
         internal static bool HostPending;
         internal static bool AwaitingLateResult;
         internal static bool Closing;
@@ -43,23 +44,9 @@ namespace GameJam.MorePlayers
             {
                 Logger.LogError("Unsupported Assembly-CSharp. Test mode disabled.");
                 enabled = false;
-            }
-        }
-
-        private void LateUpdate()
-        {
-            if (BoardTest) HostSpeed.Tick();
-        }
-
-        private void Update()
-        {
-            if (Closing)
-            {
-                if (GameManager.LobbyController == null) End();
                 return;
             }
-            var ui = GameManager.MainMenuUIController;
-            if (ui == null) return;
+            // Hook before UIController.Start registers Steam callbacks and handles +connect_lobby.
             if (harmony == null)
             {
                 harmony = new Harmony(Id);
@@ -78,7 +65,22 @@ namespace GameJam.MorePlayers
                     return;
                 }
             }
+        }
 
+        private void LateUpdate()
+        {
+            if (BoardTest) HostSpeed.Tick();
+        }
+
+        private void Update()
+        {
+            if (Closing)
+            {
+                if (GameManager.LobbyController == null) End();
+                return;
+            }
+            var ui = GameManager.MainMenuUIController;
+            if (ui == null) return;
             if (!Active)
             {
                 if (Creating(ui)) NativeLobby.ConfigureRoomTypes(ui);
@@ -122,6 +124,7 @@ namespace GameJam.MorePlayers
             if (!Active) return;
             BoardSupport.RestoreStats();
             HostSpeed.Reset();
+            FriendsMatch = false;
             MatchSize = 0;
             BoardTest = false;
             NativeLobby.Restore();
@@ -167,22 +170,94 @@ namespace GameJam.MorePlayers
             return true;
         }
 
+        // NetPlayer.UserID is a session ID, not a SteamID. Count each connection once.
+        internal static bool ReadyRoster(MultiplayerLobbyController lobby, ushort host)
+        {
+            int humans = 0;
+            for (int i = 0; i < Seats; i++)
+            {
+                if (!lobby.SlotStatus(i)) continue;
+                if (lobby.SlotIsAI(i))
+                {
+                    if (lobby.SlotOwner(i) != host) return false;
+                    continue;
+                }
+                if (lobby.SlotLocalID(i) != 0 || (lobby.SlotOwner(i) != host && !Ready(lobby, i))) return false;
+                humans++;
+            }
+            if (humans != NetSystem.PlayerCount) return false;
+            for (int i = 0; i < humans; i++)
+            {
+                var peer = NetSystem.GetPlayerAtIndex(i);
+                if (peer == null) return false;
+                int count = 0;
+                for (int s = 0; s < Seats; s++)
+                    if (lobby.SlotStatus(s) && !lobby.SlotIsAI(s) && lobby.SlotOwner(s) == peer.UserID) count++;
+                if (count != 1) return false;
+            }
+            return true;
+        }
+
+        internal static bool CanHostMatch(MultiplayerLobbyController lobby)
+        {
+            if (NetSystem.PlayerCount == 1) return SoloHostWithBots(lobby);
+            return Active && !BoardTest && !HostPending && !Closing && NetSystem.IsServer &&
+                NetSystem.MyPlayer != null && !ReferenceEquals(lobby, null) && HasTestSlots(lobby) &&
+                MySeat(lobby) == 0 && SupportsSize(lobby.GetActiveCount()) &&
+                ReadyRoster(lobby, NetSystem.MyPlayer.UserID);
+        }
+
+        internal static void BeginGuestCountdown(MultiplayerLobbyController lobby)
+        {
+            lobby.UpdatePlayers();
+            LobbyRules.SyncGuest(lobby);
+            MatchSize = lobby.GetActiveCount();
+            FriendsMatch = BoardTest = true;
+            instance.Logger.LogInfo($"Friends countdown: guest, seats={MatchSize}");
+        }
+
+        internal static void RefreshGuest(MultiplayerLobbyController lobby)
+        {
+            int seats = lobby.GetActiveCount();
+            if (seats != MatchSize) MatchSize = seats;
+            LobbyRules.SyncGuest(lobby);
+        }
+
         internal static bool StartBoard()
         {
             var lobby = GameManager.LobbyController;
-            if (!SoloHostWithBots(lobby) || !lobby.UIController.MultiplayerLobbyWindow.Visible ||
+            if (!CanHostMatch(lobby) || !lobby.UIController.MultiplayerLobbyWindow.Visible ||
                 GameManager.PlayerCount != lobby.GetActiveCount() || GameManager.TurnSaveToLoad != null ||
                 GameManager.partyGameMode != PartyGameMode.BoardGame ||
                 !LobbyRules.CanStart(lobby) ||
                 !SteamManager.Initialized || GameManager.CurrentLobby == 0) return false;
+            for (int i = 0; i < GameManager.PlayerCount; i++)
+            {
+                var player = GameManager.GetPlayerAt(i);
+                if (player.NetOwner == null || player.NetOwner.UserID != lobby.SlotOwner(player.GlobalID))
+                    return false;
+            }
             var id = (CSteamID)GameManager.CurrentLobby;
-            if (SteamMatchmaking.GetNumLobbyMembers(id) != 1 || SteamMatchmaking.GetLobbyOwner(id) != SteamUser.GetSteamID() ||
+            if (SteamMatchmaking.GetNumLobbyMembers(id) != NetSystem.PlayerCount || SteamMatchmaking.GetLobbyOwner(id) != SteamUser.GetSteamID() ||
                 !SteamMatchmaking.SetLobbyJoinable(id, false))
                 return false;
             MatchSize = GameManager.PlayerCount;
+            FriendsMatch = NetSystem.PlayerCount > 1;
             BoardTest = true;
             GameManager.SelectPossibleMinigamesThisGame();
-            instance.Logger.LogInfo($"Board test: host + {MatchSize - 1} bots on {GameManager.CurMap.sceneName}, team mode={GameManager.TeamMode}");
+            if (FriendsMatch)
+            {
+                if (GameManager.PossibleMinigameIDs.Count == 0)
+                {
+                    CancelBoard();
+                    Notify("请先启用默认规则中的原版小游戏再创建好友房");
+                    return false;
+                }
+                lobby.SendRPC("RPCSetPossibleMinigameIDs", NetRPCDelivery.RELIABLE_ORDERED,
+                    GameManager.PossibleMinigameIDs.ToArray());
+                GameManager.HasPossibleMinigamesChanged = false;
+            }
+            instance.Logger.LogInfo($"Board test: {NetSystem.PlayerCount} humans + {MatchSize - NetSystem.PlayerCount} bots on {GameManager.CurMap.sceneName}, team mode={GameManager.TeamMode}");
             return true;
         }
 
@@ -190,9 +265,10 @@ namespace GameJam.MorePlayers
         {
             if (!BoardTest) return;
             HostSpeed.Reset();
+            FriendsMatch = false;
             MatchSize = 0;
             BoardTest = false;
-            if (SteamManager.Initialized && GameManager.CurrentLobby != 0)
+            if (NetSystem.IsServer && SteamManager.Initialized && GameManager.CurrentLobby != 0)
                 SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, true);
         }
 

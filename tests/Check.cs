@@ -141,7 +141,7 @@ namespace GameJam.MorePlayers
                     Assert(patched.Count(i => i.opcode == OpCodes.Ldc_I4_8) == 1, "Lobby options must stay at eight");
             }
             var guards = LobbyOnly.Targets().Select(m => m.Name).ToArray();
-            foreach (var name in new[] { "BeginCountdown", "RPCStartCountdown", "LoadLevel", "LoadSave", "RPCRequestAISlot" })
+            foreach (var name in new[] { "BeginCountdown", "LoadLevel", "LoadSave", "RPCRequestAISlot" })
                 Assert(guards.Contains(name), name);
             Assert(SessionHooks.IsPrivate(0) && SessionHooks.IsPrivate(1) &&
                 !SessionHooks.IsPrivate(2) && !SessionHooks.IsPrivate(3) && !SessionHooks.IsPrivate(-1), "Visibility");
@@ -167,13 +167,17 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 110 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 124 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
                 Assert(patches.Contains(AccessTools.Method(typeof(BoardPlayer), "SetState")), "Restore before human input");
                 Assert(patches.Contains(AccessTools.Method(typeof(ResultSceenScene), "SetResults_Player")) &&
                     patches.Contains(AccessTools.Method(typeof(UnlocksManager), "AddMinigameWin")), "Result hooks");
+                Assert(patches.Contains(AccessTools.Method(typeof(Lobby), "RPCStartCountdown")) &&
+                    RosterLock.Targets().Count() == 10 && RosterLock.Targets().All(patches.Contains), "Guest countdown and roster");
+                DuoDamageChecks.Run();
+                DuoTurnChecks.Run();
                 TestBoardPages();
                 TestScoreRows();
                 TestMinigameHud();
@@ -187,7 +191,6 @@ namespace GameJam.MorePlayers
             }
             finally { harmony.UnpatchSelf(); }
         }
-
         static void TestMinigameStarts()
         {
             var right = UnityEngine.Vector3.right;
@@ -814,10 +817,88 @@ namespace GameJam.MorePlayers
             }
             System.Console.WriteLine("PASS host with 8-15 bots, non-contiguous seats, human and size guards");
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 2);
-            Assert(!Plugin.SoloHostWithBots(lobby), "Guest connection must block board test");
+            Assert(!Plugin.SoloHostWithBots(lobby), "Guest connection must block local mode");
+            var connectionCount = AccessTools.Field(typeof(NetSystem), "player_count");
+            var localIDs = ((NetArray<short>)AccessTools.Field(typeof(Lobby), "slot_local_id").GetValue(lobby)).GetData();
+            var ownerCache = owners.GetData().ToArray();
+            var localCache = localIDs.ToArray();
+            player.UserID = 0;
+            for (int total = 9; total <= 16; total++)
+            {
+                for (int peers = 2; peers <= total; peers++)
+                {
+                    connectionCount.SetValue(null, peers);
+                    for (int i = 0; i < 16; i++)
+                    {
+                        status.GetData()[i] = i < total;
+                        owners.GetData()[i] = (ushort)(i < peers ? i : 0);
+                        localIDs[i] = (short)(i < peers ? 0 : -1);
+                        bots.GetData()[i] = i >= peers;
+                        ready.GetData()[i] = i > 0 && i < peers;
+                    }
+                    Assert(Plugin.CanHostMatch(lobby), $"Ready {peers} peers out of {total}");
+                    ready.GetData()[peers - 1] = false;
+                    Assert(!Plugin.CanHostMatch(lobby), "Guest unready");
+                    ready.GetData()[peers - 1] = true;
+                    owners.GetData()[peers - 1] = 0;
+                    Assert(!Plugin.CanHostMatch(lobby), "Duplicate host or unseated guest");
+                    owners.GetData()[peers - 1] = (ushort)(peers - 1);
+                    localIDs[peers - 1] = 1;
+                    Assert(!Plugin.CanHostMatch(lobby), "Second local input");
+                }
+            }
+            // Exercise the real client prefix with the 16th local user. Keep the native
+            // coroutine and Steam overlay out of this desktop test process.
+            var host = NetSystem.ServerPlayer;
+            var guest = NetSystem.GetPlayerAtIndex(15);
+            var statusField = AccessTools.Field(typeof(NetSystem), "status");
+            var myPlayer = AccessTools.Field(typeof(NetSystem), "my_player");
+            var pluginField = AccessTools.Field(typeof(Plugin), "instance");
+            var plugin = (Plugin)FormatterServices.GetUninitializedObject(typeof(Plugin));
+            GC.SuppressFinalize(plugin);
+            var logger = BepInEx.Logging.Logger.CreateLogSource("Offline Guest");
+            AccessTools.Field(typeof(BepInEx.BaseUnityPlugin), "<Logger>k__BackingField").SetValue(plugin, logger);
+            pluginField.SetValue(null, plugin);
+            var map = (MapDetails)FormatterServices.GetUninitializedObject(typeof(MapDetails));
+            GameManager.CurMap = map;
+            GameManager.lobbyOptions = new ulong[8];
+            AccessTools.Field(typeof(GameManager), "maps").SetValue(null, new[] { map });
+            Assign("lobby_options", new NetArray<ulong>(8));
+            statusField.SetValue(null, NetSystemStatus.Connected);
+            myPlayer.SetValue(null, guest);
+            localIDs[15] = 0;
+            Assert(Plugin.MySeat(lobby) == 15 && !Plugin.CanHostMatch(lobby), "Guest ownership");
+            Assert(!SessionHooks.GuestStart(lobby, guest), "Non-host triggered countdown");
+            Assert(SessionHooks.GuestStart(lobby, host) && Plugin.FriendsMatch && Plugin.MatchSize == 16 &&
+                Plugin.BoardTest && !DuoTurns.Enabled && !RosterLock.Editable(), "Guest countdown");
+            Assert(!SessionHooks.GuestStart(lobby, host), "Duplicate countdown");
+            Assert(LobbyOnly.Allow(AccessTools.Method(typeof(Lobby), "BeginCountdown")) &&
+                !LobbyOnly.Allow(AccessTools.Method(typeof(Lobby), "LoadLevel")), "Guest loading authority");
+            Plugin.CancelBoard();
+            Assert(!Plugin.FriendsMatch && !Plugin.BoardTest && Plugin.MatchSize == 0 && RosterLock.Editable(), "Guest cancel");
+            statusField.SetValue(null, NetSystemStatus.Hosting);
+            myPlayer.SetValue(null, player);
+            pluginField.SetValue(null, null);
+            BepInEx.Logging.Logger.Sources.Remove(logger);
+            System.Console.WriteLine("PASS guest seat 16 accepts only host countdown, no local level load, cancel releases seats");
+            ownerCache.CopyTo(owners.GetData(), 0);
+            localCache.CopyTo(localIDs, 0);
+            player.UserID = owners[0];
+            for (int i = 1; i < 16; i++) { bots.GetData()[i] = true; ready.GetData()[i] = false; }
+            Assert(!Plugin.CanHostMatch(lobby), "Lobby member without seat");
+            Assert(SessionHooks.AllowButton(MainMenuButtonEventType.InviteFriends), "Invite disabled");
+            System.Console.WriteLine("PASS 92 friend rosters, 2-16 peers, 9-16 seats, unready, duplicates, split inputs and spectators");
             AccessTools.Field(typeof(NetSystem), "player_count").SetValue(null, 1);
             var board = AccessTools.PropertySetter(typeof(Plugin), "BoardTest");
             board.Invoke(null, new object[] { true });
+            Assert(!RosterLock.Editable(), "Seats frozen during countdown");
+            var results = Enumerable.Repeat(ModLoadResult.Success, 8).ToArray();
+            results[1] = ModLoadResult.Failed;
+            BoardSupport.ExpandLoadResults(ref results);
+            Assert(results.Length == 16 && results[1] == ModLoadResult.Failed &&
+                results.Skip(8).All(r => r == ModLoadResult.Success), "Load results for peers 9-16");
+            Assert(MinigameEntry.FriendGame(7) && !MinigameEntry.FriendGame(29) &&
+                !MinigameEntry.FriendGame(2935876160UL), "Network pool");
             var inputType = AccessTools.Method(typeof(BoardUI), nameof(BoardUI.InputType));
             Assert(inputType.Invoke(null, new object[] { null }).ToString() == "Mouse", "Direction choice before device input");
             foreach (var method in LobbyOnly.Targets())
@@ -827,7 +908,7 @@ namespace GameJam.MorePlayers
                 for (int j = 0; j < i; j++)
                     Assert((positions[i] - positions[j]).sqrMagnitude > 1f, "Overlapping board positions");
             board.Invoke(null, new object[] { false });
-            System.Console.WriteLine("PASS AI-only start gate, board guards, 16 distinct node positions");
+            System.Console.WriteLine("PASS local start gate, board guards, 16 distinct node positions");
             for (int i = 1; i < 16; ++i)
                 Assert(lobby.SlotIsAI(i) && !string.IsNullOrEmpty(lobby.GetSlotName(i)), "Bot " + i);
             lobby.LeaveSlot(0);

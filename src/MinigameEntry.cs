@@ -56,9 +56,11 @@ namespace GameJam.MorePlayers
         {
             get
             {
-                if (!Plugin.BoardTest || !NetSystem.IsServer || NetSystem.PlayerCount != 1 ||
+                if (!Plugin.BoardTest ||
                     GameManager.partyGameMode != PartyGameMode.BoardGame ||
                     GameManager.PlayerCount != Plugin.MatchSize || !Plugin.SupportsSize(Plugin.MatchSize)) return false;
+                if (Plugin.FriendsMatch) return true;
+                if (!NetSystem.IsServer || NetSystem.PlayerCount != 1) return false;
                 int humans = 0;
                 for (int i = 0; i < Plugin.MatchSize; i++)
                 {
@@ -70,10 +72,14 @@ namespace GameJam.MorePlayers
             }
         }
 
+        // No local seat swaps, user-authored scenes or per-PC workshop dependencies.
+        internal static bool FriendGame(ulong id) =>
+            id == 1 || id == 7 || id == 9 || id == 18 || id == 38 || id == 39;
+
         // Match the installed build by ID and scene, never by a translated or user-supplied title.
         internal static bool Supported(MinigameDefinition def)
         {
-            if (def == null) return false;
+            if (def == null || (Plugin.FriendsMatch && (def.isWorkshop || !FriendGame(def.MinigameID)))) return false;
             if (def.IsWorkshopNotInternal) return WorkshopVersion(def.MinigameID) != 0;
             if (def.isWorkshop)
                 return def.isInternalMod &&
@@ -145,7 +151,7 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(GameManager), "SelectPossibleMinigamesThisGame")]
         private static void Prepare(List<MinigameDefinition> ___m_possibleMinigamesThisGameMasterList)
         {
-            if (!IsTest) return;
+            if (!IsTest || !NetSystem.IsServer) return;
             var pool = ___m_possibleMinigamesThisGameMasterList;
             pool.Clear();
             GameManager.PossibleMinigameIDs.Clear();
@@ -164,7 +170,7 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(GameManager), "GetRandomMinigame")]
         private static bool Select(ref MinigameDefinition __result, List<MinigameDefinition> ___m_possibleMinigamesThisGame)
         {
-            if (!IsTest) return true;
+            if (!IsTest || !NetSystem.IsServer) return true;
             var remaining = ___m_possibleMinigamesThisGame;
             if (remaining.Count == 0) GameManager.RefreshPossibleMinigamesList();
             remaining.RemoveAll(game => !Supported(game) ||

@@ -10,6 +10,15 @@ namespace GameJam.MorePlayers
     {
         private const int NativeSlots = 8;
 
+        [HarmonyPrefix, HarmonyPatch(typeof(GameBoardController), "OnNetInitialize")]
+        internal static void ExpandLoadResults(ref ModLoadResult[] ___minigameLoadFailedResults)
+        {
+            if (!Plugin.BoardTest || ___minigameLoadFailedResults.Length >= Plugin.Seats) return;
+            int first = ___minigameLoadFailedResults.Length;
+            Array.Resize(ref ___minigameLoadFailedResults, Plugin.Seats);
+            for (int i = first; i < Plugin.Seats; i++) ___minigameLoadFailedResults[i] = ModLoadResult.Success;
+        }
+
         // Keep the native inner ring. Stagger the additional players around it.
         internal static Vector3 OuterOffset(int index)
         {
