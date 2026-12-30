@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.7.0.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,7 +17,7 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.7.0";
+        internal const string Version = "0.8.0";
         internal const int Seats = 16;
         internal static int MatchSize { get; private set; }
         internal static bool SupportsSize(int count) => count >= 9 && count <= Seats;
@@ -69,7 +69,9 @@ namespace GameJam.MorePlayers
 
         private void LateUpdate()
         {
-            if (BoardTest) HostSpeed.Tick();
+            if (!BoardTest) return;
+            HostSpeed.Tick();
+            SpeedMenu.Refresh();
         }
 
         private void Update()
@@ -111,6 +113,7 @@ namespace GameJam.MorePlayers
             HostPending = hosting;
             SteamDeadline = float.PositiveInfinity;
             Active = true;
+            MoreTeams.Ensure();
             GameManager.LobbyMaxPlayers = Seats;
             NetSystem.MaxPlayers = Seats;
             NetSystem.MaxPossibleConnections = Seats;
@@ -128,6 +131,7 @@ namespace GameJam.MorePlayers
             MatchSize = 0;
             BoardTest = false;
             NativeLobby.Restore();
+            MoreTeams.Restore();
             GameManager.LobbyMaxPlayers = oldLobby;
             NetSystem.MaxPlayers = oldSeats;
             NetSystem.MaxPossibleConnections = oldPossible;

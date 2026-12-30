@@ -14,7 +14,7 @@ $test = Join-Path $build 'MorePlayers.Tests.exe'
 $refs = foreach ($name in 'Assembly-CSharp','UnityEngine','UnityEngine.CoreModule','netstandard','com.rlabrecque.steamworks.net','Lidgren.Network') {
     "/r:$Managed\$name.dll"
 }
-& $Csc /nologo /langversion:7.3 /target:exe /platform:x64 /utf8output "/out:$test" "/r:$Core\BepInEx.dll" "/r:$Core\0Harmony.dll" "/r:$Core\Mono.Cecil.dll" "/r:$build\MorePlayers.dll" @refs "$PSScriptRoot/tests/Check.cs" "$PSScriptRoot/tests/DuoDamageChecks.cs" "$PSScriptRoot/tests/DuoTurnChecks.cs"
+& $Csc /nologo /langversion:7.3 /target:exe /platform:x64 /utf8output "/out:$test" "/r:$Core\BepInEx.dll" "/r:$Core\0Harmony.dll" "/r:$Core\Mono.Cecil.dll" "/r:$build\MorePlayers.dll" @refs "$PSScriptRoot/tests/Check.cs" "$PSScriptRoot/tests/DuoDamageChecks.cs" "$PSScriptRoot/tests/DuoTurnChecks.cs" "$PSScriptRoot/tests/MoreTeamsChecks.cs" "$PSScriptRoot/tests/LobbyMapChecks.cs" "$PSScriptRoot/tests/BoardSpeedChecks.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
 & $test $Core $Managed
 if ($LASTEXITCODE -ne 0) { throw 'Offline lobby checks failed' }

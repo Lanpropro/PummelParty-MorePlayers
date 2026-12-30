@@ -17,7 +17,7 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -File -F
 if (!$sources.Count) { throw 'No C# sources found in src.' }
 
 $gameAssemblies = @(
-    'mscorlib', 'System', 'System.Core', 'netstandard', 'Assembly-CSharp',
+    'mscorlib', 'System', 'System.Core', 'netstandard', 'Assembly-CSharp', 'Lidgren.Network',
     'com.rlabrecque.steamworks.net', 'UnityEngine', 'UnityEngine.CoreModule',
     'UnityEngine.IMGUIModule', 'UnityEngine.InputLegacyModule',
     'UnityEngine.TextRenderingModule', 'UnityEngine.UI', 'UnityEngine.UIModule',

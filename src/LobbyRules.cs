@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+using Steamworks;
 using TMPro;
 using ZP.Net;
 using Lobby = MultiplayerLobbyController;
@@ -19,29 +20,38 @@ namespace GameJam.MorePlayers
             IncludeWorkshop = DuoMode = false;
         }
 
-        private static int MaxTeams => Math.Min(4, GameManager.GetGameTeamCount());
+        private static int MaxTeams => Math.Min(8, GameManager.GetGameTeamCount());
+        private static readonly LobbyOption[] TurnOptions =
+            { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength };
         private static TMP_Text teamText;
         private static bool initialized, changing;
         private static MapDetails oldMap;
         private static PartyGameMode oldMode;
         private static int oldTeamMode;
-        private static ulong oldMapOption, oldTeamOption;
+        private static ulong[] oldOptions;
+        private static int oldTurns, oldRelics;
+        private static float oldLength;
 
         internal static void Initialize(Lobby lobby, TMP_Text label)
         {
             oldMap = GameManager.CurMap;
             oldMode = GameManager.partyGameMode;
             oldTeamMode = GameManager.TeamMode;
-            oldMapOption = GameManager.lobbyOptions[(int)LobbyOption.Map];
-            oldTeamOption = GameManager.lobbyOptions[(int)LobbyOption.TeamMode];
+            oldOptions = (ulong[])GameManager.lobbyOptions.Clone();
+            oldTurns = GameManager.TurnCount;
+            oldRelics = GameManager.WinningRelics;
+            oldLength = GameManager.TurnLength;
             initialized = true;
             teamText = label;
-            ulong map = NativeMap(lobby.GetLobbyOption(LobbyOption.Map));
+            LobbyMaps.Reset();
             lobby.UIController.SetLobbyOption(LobbyOption.GameMode, (ulong)PartyGameMode.BoardGame);
-            lobby.UIController.SetLobbyOption(LobbyOption.Map, map);
+            SyncTurns(lobby, true);
+            ulong requested = lobby.GetLobbyOption(LobbyOption.Map);
+            ulong map = NetSystem.IsServer ? LobbyMaps.Initial(requested) : requested;
+            if (map != requested) SetOption(lobby, LobbyOption.Map, map);
+            else LobbyMaps.Apply(lobby, map);
             lobby.UIController.SetLobbyOption(LobbyOption.TeamMode, 0);
             if (!NetSystem.IsServer) return;
-            if (map != lobby.GetLobbyOption(LobbyOption.Map)) SetOption(lobby, LobbyOption.Map, map);
             if (lobby.GetLobbyOption(LobbyOption.TeamMode) != 0) SetOption(lobby, LobbyOption.TeamMode, 0);
         }
 
@@ -51,8 +61,14 @@ namespace GameJam.MorePlayers
             GameManager.CurMap = oldMap;
             GameManager.partyGameMode = oldMode;
             GameManager.TeamMode = oldTeamMode;
-            GameManager.lobbyOptions[(int)LobbyOption.Map] = oldMapOption;
-            GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = oldTeamOption;
+            GameManager.TurnCount = oldTurns;
+            GameManager.WinningRelics = oldRelics;
+            GameManager.TurnLength = oldLength;
+            GameManager.lobbyOptions[(int)LobbyOption.Map] = oldOptions[(int)LobbyOption.Map];
+            GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = oldOptions[(int)LobbyOption.TeamMode];
+            foreach (var option in TurnOptions) GameManager.lobbyOptions[(int)option] = oldOptions[(int)option];
+            oldOptions = null;
+            LobbyMaps.Reset();
             initialized = false;
             ResetMode();
             TeamCount = 0;
@@ -60,26 +76,76 @@ namespace GameJam.MorePlayers
             oldMap = null;
         }
 
-        private static ulong NativeMap(ulong id)
+        internal static bool IsTurnOption(LobbyOption option) => Array.IndexOf(TurnOptions, option) >= 0;
+
+        internal static int ChoiceCount(LobbyOption option)
         {
-            var maps = GameManager.GetMaps();
-            return id < (ulong)maps.Length && !maps[id].isWorkshop ? id : 0;
+            switch (option)
+            {
+                case LobbyOption.TurnCount: return GameManager.PossibleTurnCounts.Length;
+                case LobbyOption.WinningRelics: return GameManager.PossibleWinningRelics.Length;
+                case LobbyOption.MaxTurnLength: return GameManager.PossibleTurnLengthsSeconds.Length;
+                default: return 0;
+            }
+        }
+
+        internal static ulong NextChoice(LobbyOption option, ulong index, bool right)
+        {
+            ulong count = (ulong)ChoiceCount(option);
+            return (index + (right ? 1 : count - 1)) % count;
+        }
+
+        private static void SyncTurns(Lobby lobby, bool force)
+        {
+            foreach (var option in TurnOptions)
+            {
+                int index = (int)option;
+                ulong value = lobby.GetLobbyOption(option);
+                if (value >= (ulong)ChoiceCount(option))
+                {
+                    if (NetSystem.IsServer) SetOption(lobby, option, GameManager.LobbyOptionsDefaults[index]);
+                    continue;
+                }
+                if (!force && GameManager.lobbyOptions[index] == value) continue;
+                lobby.UIController.SetLobbyOption(option, value);
+                GameManager.lobbyOptions[index] = value;
+            }
+        }
+
+        internal static void Tick(Lobby lobby)
+        {
+            if (!NetSystem.IsServer) SyncGuest(lobby);
+            LobbyMaps.Tick(lobby);
+        }
+
+        internal static bool GuestReady(Lobby lobby)
+        {
+            var map = LobbyMaps.Resolve(lobby.GetLobbyOption(LobbyOption.Map));
+            return !ReferenceEquals(map, null) && ReferenceEquals(map, GameManager.CurMap) &&
+                (!map.IsWorkshopNotInternal || LobbyMaps.Ready(lobby));
         }
 
         // Keep the game's option values and Steam metadata canonical. Only the host chooses a team count.
         internal static void SyncGuest(Lobby lobby)
         {
-            ulong map = NativeMap(lobby.GetLobbyOption(LobbyOption.Map));
-            GameManager.lobbyOptions[(int)LobbyOption.Map] = map;
+            if (!initialized) return;
+            SyncTurns(lobby, false);
+            ulong map = lobby.GetLobbyOption(LobbyOption.Map);
+            if (GameManager.lobbyOptions[(int)LobbyOption.Map] != map ||
+                !ReferenceEquals(GameManager.CurMap, LobbyMaps.Resolve(map)))
+                LobbyMaps.Apply(lobby, map);
             GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = lobby.GetLobbyOption(LobbyOption.TeamMode);
-            if (GameManager.CurMap != GameManager.GetMapAtIndex(map))
-                lobby.UIController.SetLobbyOption(LobbyOption.Map, map);
             int count = 0;
             if (lobby.GetLobbyOption(LobbyOption.TeamMode) == 1)
             {
-                count = 2;
-                for (int i = 2; i < MaxTeams; i++)
-                    if (GameManager.GetGameTeamAtIndex(i).GetTeamMemberCount() > 0) count = i + 1;
+                // Team mode is a bool on the wire. Empty teams still need to remain selectable.
+                string teams = SteamMatchmaking.GetLobbyData((CSteamID)GameManager.CurrentLobby, "GJTeams");
+                if (!int.TryParse(teams, out count) || count < 2 || count > MaxTeams)
+                {
+                    count = 2;
+                    for (int i = 2; i < MaxTeams; i++)
+                        if (GameManager.GetGameTeamAtIndex(i).GetTeamMemberCount() > 0) count = i + 1;
+                }
             }
             if (TeamCount == count) return;
             TeamCount = count;
@@ -99,7 +165,7 @@ namespace GameJam.MorePlayers
 
         internal static int NextTeamCount(int count, bool right, int max)
         {
-            // Original two arrows now cycle solo, 2, 3, 4, solo.
+            // The original two arrows cycle solo, 2 .. max, solo.
             int index = count == 0 ? 0 : count - 1;
             int next = (index + (right ? 1 : max - 1)) % max;
             return next == 0 ? 0 : next + 1;
@@ -118,17 +184,16 @@ namespace GameJam.MorePlayers
                 lobby.UpdateAddAIButton();
                 return;
             }
+            if (IsTurnOption(tab.lobbyOption))
+            {
+                SetOption(lobby, tab.lobbyOption, NextChoice(tab.lobbyOption, tab.curIndex, right));
+                LobbyMaps.Tick(lobby, true);
+                return;
+            }
             if (tab.lobbyOption == LobbyOption.Map)
             {
-                var maps = GameManager.GetMaps();
-                int index = (int)tab.curIndex;
-                for (int i = 0; i < maps.Length; i++)
-                {
-                    index = (index + (right ? 1 : maps.Length - 1)) % maps.Length;
-                    if (maps[index].isWorkshop) continue;
-                    SetOption(lobby, LobbyOption.Map, (ulong)index);
-                    return;
-                }
+                SetOption(lobby, LobbyOption.Map, LobbyMaps.Next(lobby.GetLobbyOption(LobbyOption.Map), right));
+                LobbyMaps.Tick(lobby, true);
                 return;
             }
             if (tab.lobbyOption != LobbyOption.TeamMode || MaxTeams < 2) return;
@@ -140,13 +205,15 @@ namespace GameJam.MorePlayers
                     if (lobby.SlotStatus(s)) lobby.SetSlotTeam(s, GameManager.GetGameTeamAtIndex(order++ % TeamCount).TeamID);
             }
             SetOption(lobby, LobbyOption.TeamMode, TeamCount == 0 ? 0UL : 1UL);
+            SteamMatchmaking.SetLobbyData((CSteamID)GameManager.CurrentLobby, "GJTeams", TeamCount.ToString());
             if (TeamCount > 0) teamText.text = TeamCount + " 队";
+            LobbyMaps.Tick(lobby, true);
         }
 
         internal static bool CanStart(Lobby lobby)
         {
             if (GameManager.partyGameMode != PartyGameMode.BoardGame ||
-                GameManager.CurMap == null || GameManager.CurMap.isWorkshop) return false;
+                !LobbyMaps.Ready(lobby)) return false;
             if (TeamCount == 0) return !DuoMode && GameManager.PlayingSoloMode;
             if (!GameManager.PlayingTeamMode || TeamCount < 2 || TeamCount > MaxTeams ||
                 GameManager.GetActiveGameTeamCount() != TeamCount) return false;
@@ -160,6 +227,20 @@ namespace GameJam.MorePlayers
                 members += count;
             }
             return members == lobby.GetActiveCount() && (!DuoMode || hasPair);
+        }
+
+        internal static void RefreshTeam(UIMultiplayerLobbySlot slot, Lobby lobby, int index)
+        {
+            if (!lobby.SlotStatus(index)) return;
+            bool canChange = TeamCount >= 2 && !Plugin.BoardTest && !Plugin.Closing && !Plugin.HostPending &&
+                lobby.SlotOwner(index) == NetSystem.MyPlayer.UserID && !Plugin.Ready(lobby, index);
+            var bar = slot.teamSelectTabBar;
+            if (canChange && bar.playerID != 0)
+            {
+                bar.playerID = 0;
+                bar.OnXInputChanged();
+            }
+            if (bar.interactable != canChange) bar.SetInteractable(canChange);
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMultiplayerLobbySlot), "GetNextTeam")]

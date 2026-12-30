@@ -88,7 +88,7 @@ namespace GameJam.MorePlayers
                 new Mono.Cecil.ReaderParameters { AssemblyResolver = resolver }))
             using (var memory = new MemoryStream())
             {
-                foreach (string name in new[] { "GameManager", "ZP.Net.NetSystem" })
+                foreach (string name in new[] { "GameManager", "ZP.Net.NetSystem", "ZP.Net.NetGameServer", "ZP.Net.NetGameClient" })
                 {
                     var init = input.MainModule.GetType(name).Methods.Single(m => m.IsConstructor && m.IsStatic);
                     init.Body = new Mono.Cecil.Cil.MethodBody(init);
@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 124 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 134 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -178,6 +178,17 @@ namespace GameJam.MorePlayers
                     RosterLock.Targets().Count() == 10 && RosterLock.Targets().All(patches.Contains), "Guest countdown and roster");
                 DuoDamageChecks.Run();
                 DuoTurnChecks.Run();
+            MoreTeamsChecks.Run();
+            LobbyMapChecks.Run();
+            Assert(LobbyMaps.Acknowledge(300, 4, "300/4/6", "") == "pending" &&
+                LobbyMaps.Acknowledge(300, 4, "300/4/6", "300/4/2") == "pending" &&
+                LobbyMaps.Acknowledge(300, 4, "300/4/6", "300/4/6") == "300/4/6" &&
+                LobbyMaps.Acknowledge(300, 4, "300/4/6", "300/5/6") == "300/4/6",
+                "Wait for owner metadata or report incompatible map");
+            BoardSpeedChecks.Run();
+            Assert(NativeLobby.NextLimit(16, 1, true) == 9 && NativeLobby.NextLimit(9, 1, false) == 16 &&
+                NativeLobby.NextLimit(12, 12, false) == 16 && NativeLobby.NextLimit(16, 12, true) == 12 &&
+                NativeLobby.NextLimit(12, 9, false) == 11, "Lobby limits preserve occupied seats");
                 TestBoardPages();
                 TestScoreRows();
                 TestMinigameHud();
@@ -660,6 +671,10 @@ namespace GameJam.MorePlayers
                 var slots = (Array)AccessTools.Field(typeof(NetSystem), "player_slots").GetValue(null);
                 Assert(slots.Length == (test ? 16 : 8), "Client slot capacity");
                 if (!test) continue;
+                GameManager.LobbyMaxPlayers = 12;
+                count.SetValue(null, 12);
+                Assert(NetSystem.IsServerFull(), "Room must respect a lower host limit");
+                GameManager.LobbyMaxPlayers = 16;
                 count.SetValue(null, 15);
                 Assert(!NetSystem.IsServerFull(), "Slot 16 should be available");
                 count.SetValue(null, 16);
@@ -868,6 +883,8 @@ namespace GameJam.MorePlayers
             myPlayer.SetValue(null, guest);
             localIDs[15] = 0;
             Assert(Plugin.MySeat(lobby) == 15 && !Plugin.CanHostMatch(lobby), "Guest ownership");
+            Assert(!LobbyMaps.PermitTemporaryDownload(true) && LobbyMaps.PermitTemporaryDownload(false) &&
+                !SessionHooks.AllowButton(MainMenuButtonEventType.OpenGameRulesets), "Guest rule restrictions");
             Assert(!SessionHooks.GuestStart(lobby, guest), "Non-host triggered countdown");
             Assert(SessionHooks.GuestStart(lobby, host) && Plugin.FriendsMatch && Plugin.MatchSize == 16 &&
                 Plugin.BoardTest && !DuoTurns.Enabled && !RosterLock.Editable(), "Guest countdown");

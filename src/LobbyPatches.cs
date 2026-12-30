@@ -157,7 +157,8 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(NetSystem), "IsServerFull")]
         private static void Full(ref bool __result)
         {
-            if (Plugin.BoardTest || (Plugin.Active && NetSystem.PlayerCount >= Plugin.Seats)) __result = true;
+            if (Plugin.BoardTest || NativeLobby.EditingRules ||
+                (Plugin.Active && NetSystem.PlayerCount >= GameManager.LobbyMaxPlayers)) __result = true;
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
@@ -170,8 +171,13 @@ namespace GameJam.MorePlayers
                 if (buttonEvent != MainMenuButtonEventType.CancelStartGameCountdown) return false;
                 return NetSystem.IsServer;
             }
+            if (NativeLobby.EditingRules) return buttonEvent == MainMenuButtonEventType.ExitGameRulesets ||
+                buttonEvent == MainMenuButtonEventType.ModalAccept || buttonEvent == MainMenuButtonEventType.ModalCancel ||
+                buttonEvent == MainMenuButtonEventType.ErrorOK;
             switch (buttonEvent)
             {
+                case MainMenuButtonEventType.OpenGameRulesets:
+                    return NativeLobby.OpenRules();
                 case MainMenuButtonEventType.StartGame:
                     return Plugin.StartBoard();
                 case MainMenuButtonEventType.LeaveMultiplayerLobby:
@@ -194,7 +200,8 @@ namespace GameJam.MorePlayers
         {
             if (!Plugin.Active) return true;
             if (NetSystem.IsServer || Plugin.Closing || Plugin.BoardTest || sender != NetSystem.ServerPlayer ||
-                NetSystem.MyPlayer == null || !Plugin.HasTestSlots(__instance) || Plugin.MySeat(__instance) < 0)
+                NetSystem.MyPlayer == null || !Plugin.HasTestSlots(__instance) || Plugin.MySeat(__instance) < 0 ||
+                !LobbyRules.GuestReady(__instance))
                 return false;
             Plugin.BeginGuestCountdown(__instance);
             return true;

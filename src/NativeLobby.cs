@@ -1,5 +1,6 @@
 using System.Reflection;
 using HarmonyLib;
+using Steamworks;
 using TMPro;
 using UnityEngine;
 using ZP.Net;
@@ -20,6 +21,31 @@ namespace GameJam.MorePlayers
         private static UIController ui;
         private static BasicButtonBase loadSave;
         private static bool? friends;
+        private static float nextLimitCheck;
+        internal static bool EditingRules { get; private set; }
+
+        // The native ruleset is sent once during the connection handshake.
+        private static bool CanEditRules => NetSystem.IsServer && !Plugin.HostPending &&
+            !Plugin.BoardTest && !Plugin.Closing && NetSystem.PlayerCount == 1 && GameManager.CurrentLobby != 0 &&
+            SteamMatchmaking.GetNumLobbyMembers((CSteamID)GameManager.CurrentLobby) == 1;
+
+        internal static bool OpenRules()
+        {
+            if (EditingRules || !CanEditRules ||
+                !SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, false)) return false;
+            EditingRules = true;
+            return true;
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
+        private static void CloseRules(MainMenuButtonEventType buttonEvent)
+        {
+            if (!EditingRules || buttonEvent != MainMenuButtonEventType.ExitGameRulesets) return;
+            EditingRules = false;
+            if (!SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, true))
+                Plugin.Notify("规则已保存，Steam 未能恢复加入，请重新建房");
+            GameManager.LobbyController.UpdateAddAIButton();
+        }
 
         internal static void ConfigureRoomTypes(UIController controller)
         {
@@ -67,17 +93,16 @@ namespace GameJam.MorePlayers
                 var tabs = (LobbyOptionTab[])Tabs.GetValue(ui);
                 foreach (var tab in tabs)
                 {
-                    if (tab.lobbyOption == LobbyOption.Map || tab.lobbyOption == LobbyOption.TeamMode)
+                    if (tab.lobbyOption == LobbyOption.Map || tab.lobbyOption == LobbyOption.TeamMode ||
+                        tab.lobbyOption == LobbyOption.MaxPlayers || LobbyRules.IsTurnOption(tab.lobbyOption))
                     {
                         tab.SetInteractable(NetSystem.IsServer);
                         continue;
                     }
                     tab.SetOption(lobby.GetLobbyOption(tab.lobbyOption));
-                    if (tab.lobbyOption == LobbyOption.MaxPlayers) ((TMP_Text)OptionText.GetValue(tab)).text = "16";
                 }
                 LobbyRules.Initialize(lobby, (TMP_Text)OptionText.GetValue(tabs[(int)LobbyOption.TeamMode]));
-                foreach (var option in new[] { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength })
-                    ui.SetLobbyOption(option, lobby.GetLobbyOption(option));
+                DisplayLimit(lobby, Plugin.Seats);
             }
             bool multiplayer = !NetSystem.IsServer || NetSystem.PlayerCount > 1;
             if (friends != multiplayer)
@@ -89,10 +114,44 @@ namespace GameJam.MorePlayers
                 ShowMode(mode);
                 lobby.UpdateAddAIButton();
             }
-            if (!NetSystem.IsServer) LobbyRules.SyncGuest(lobby);
+            if (!NetSystem.IsServer && Time.realtimeSinceStartup >= nextLimitCheck && GameManager.CurrentLobby != 0)
+            {
+                nextLimitCheck = Time.realtimeSinceStartup + .5f;
+                int limit = SteamMatchmaking.GetLobbyMemberLimit((CSteamID)GameManager.CurrentLobby);
+                if (Plugin.SupportsSize(limit) && limit != GameManager.LobbyMaxPlayers) DisplayLimit(lobby, limit);
+            }
+            LobbyRules.Tick(lobby);
             // The game's delayed opening animation enables Load again after setup.
             if (loadSave != null && loadSave.CurState == ButtonState.Enabled) loadSave.SetState(ButtonState.Disabled);
             LobbyLayout.Focus(ui, Plugin.MySeat(lobby));
+        }
+
+        // Keep the 16-element network arrays intact. The native option indexes only go to eight.
+        internal static int NextLimit(int current, int occupied, bool right)
+        {
+            int minimum = Mathf.Max(9, occupied);
+            if (right) return current == Plugin.Seats ? minimum : current + 1;
+            return current <= minimum ? Plugin.Seats : current - 1;
+        }
+
+        private static void DisplayLimit(Lobby lobby, int limit)
+        {
+            GameManager.LobbyMaxPlayers = limit;
+            var tab = ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.MaxPlayers];
+            ((TMP_Text)OptionText.GetValue(tab)).text = limit.ToString();
+            lobby.UpdateAddAIButton();
+        }
+
+        private static void ChangeLimit(Lobby lobby, bool right)
+        {
+            int occupied = NetSystem.PlayerCount;
+            for (int i = Plugin.Seats - 1; i >= occupied; --i)
+                if (lobby.SlotStatus(i)) { occupied = i + 1; break; }
+            int limit = NextLimit(GameManager.LobbyMaxPlayers, occupied, right);
+            if (limit == GameManager.LobbyMaxPlayers) return;
+            if (SteamMatchmaking.SetLobbyMemberLimit((CSteamID)GameManager.CurrentLobby, limit))
+                DisplayLimit(lobby, limit);
+            else Plugin.Notify("Steam 未能调整房间人数，请稍后再试");
         }
 
         // Reuse the locked board-mode arrows for a session-local source choice.
@@ -100,7 +159,7 @@ namespace GameJam.MorePlayers
         internal static void ShowMode(LobbyOptionTab tab)
         {
             var label = (TMP_Text)OptionText.GetValue(tab);
-            label.text = friends == true ? "好友 · 原版" : LobbyRules.DuoMode ? "双人连动" :
+            label.text = friends == true ? "好友 · 棋盘" : LobbyRules.DuoMode ? "双人连动" :
                 LobbyRules.IncludeWorkshop ? "棋盘 + 工坊" : "棋盘 · 原版";
         }
 
@@ -109,7 +168,10 @@ namespace GameJam.MorePlayers
         {
             if (!Plugin.Active) return true;
             if (ui != null && !Plugin.HostPending && !Plugin.Closing && !Plugin.BoardTest && NetSystem.IsServer)
-                LobbyRules.Change(GameManager.LobbyController, __instance, right);
+            {
+                if (__instance.lobbyOption == LobbyOption.MaxPlayers) ChangeLimit(GameManager.LobbyController, right);
+                else LobbyRules.Change(GameManager.LobbyController, __instance, right);
+            }
             return false;
         }
 
@@ -123,9 +185,11 @@ namespace GameJam.MorePlayers
             for (int s = 0; s < Plugin.Seats; s++)
             {
                 var slot = ui.lobby_slots[s];
+                slot.gameObject.SetActive(s < GameManager.LobbyMaxPlayers || lobby.SlotStatus(s));
                 slot.SetSlotStatus(lobby.SlotStatus(s), lobby.GetSlotName(s), ___slot_user[s], lobby.SlotOwner(s),
                     (byte)lobby.SlotColorId(s), (byte)lobby.SlotSkinId(s), ___slot_hat[s], lobby.SlotCapeId(s),
                     ___slot_team[s], lobby.SlotLocalID(s), lobby.SlotIsAI(s), Plugin.Ready(lobby, s), lobby.BotDifficulty(s));
+                LobbyRules.RefreshTeam(slot, lobby, s);
                 slot.UpdateNameButtonStatus();
             }
             for (int i = 0; i < ui.connection_slots.Length; i++)
@@ -135,7 +199,7 @@ namespace GameJam.MorePlayers
             }
             ui.SetStartGameButtonState(Plugin.CanHostMatch(lobby) && LobbyRules.CanStart(lobby)
                 ? ButtonState.Enabled : ButtonState.Disabled);
-            ui.SetMinigameSettingsButtonState(ButtonState.Disabled);
+            ui.SetMinigameSettingsButtonState(CanEditRules ? ButtonState.Enabled : ButtonState.Disabled);
             ui.SetInviteButtonState(Plugin.HostPending ? ButtonState.Disabled : ButtonState.Enabled);
             ui.SetAddAIButtonState(NetSystem.IsServer && !lobby.SlotsFull() ? ButtonState.Enabled : ButtonState.Disabled);
             return false;
@@ -146,7 +210,8 @@ namespace GameJam.MorePlayers
         {
             __state = -1;
             if (!Plugin.Active) return true;
-            if (!NetSystem.IsServer || Plugin.HostPending || Plugin.Closing || Plugin.MySeat(__instance) < 0) return false;
+            if (!NetSystem.IsServer || Plugin.HostPending || Plugin.Closing || Plugin.MySeat(__instance) < 0 ||
+                __instance.SlotsFull()) return false;
             for (int i = 0; i < Plugin.Seats; ++i)
             {
                 if (__instance.SlotStatus(i)) continue;
@@ -180,6 +245,8 @@ namespace GameJam.MorePlayers
             ui = null;
             loadSave = null;
             friends = null;
+            nextLimitCheck = 0;
+            EditingRules = false;
         }
     }
 }

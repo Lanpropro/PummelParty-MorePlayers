@@ -80,6 +80,9 @@ namespace GameJam.MorePlayers
         internal static bool Supported(MinigameDefinition def)
         {
             if (def == null || (Plugin.FriendsMatch && (def.isWorkshop || !FriendGame(def.MinigameID)))) return false;
+            // Two team arenas only provide four goals.
+            if ((def.MinigameID == 8 || def.MinigameID == 13) && GameManager.PlayingTeamMode &&
+                GameManager.GetActiveGameTeamCount() > 4) return false;
             if (def.IsWorkshopNotInternal) return WorkshopVersion(def.MinigameID) != 0;
             if (def.isWorkshop)
                 return def.isInternalMod &&

@@ -39,7 +39,7 @@ namespace GameJam.MorePlayers
             Place(wrapper, (index - (count - 1) * .5f) * (Card + 10), id < top ? 166 : 24, scale);
         }
 
-        // At most four teams. Try every partition keeping the first team on top.
+        // At most eight teams. Try every partition keeping the first team on top.
         // A zero mask means there is no way to fit two rows of eight intact.
         internal static int TopMask(int[] counts)
         {
@@ -68,15 +68,17 @@ namespace GameJam.MorePlayers
             int mask = TopMask(counts);
             var wrapper = (RectTransform)panel.parent;
             bool upper = (mask & (1 << index)) != 0;
+            float score = GameManager.CurrentMinigameDef.pointsVisibleInUI ? 100f : 0f;
             float width = 0, x = 0;
             int prior = 0;
             for (int i = 0; i < counts.Length; i++)
             {
                 if (((mask & (1 << i)) != 0) != upper) continue;
                 int columns = mask == 0 ? (counts[i] + 1) / 2 : counts[i];
-                if (i == index) x = width + columns * Card * .5f;
+                float teamWidth = columns * Card + score;
+                if (i == index) x = width + teamWidth * .5f;
                 if (i < index) prior += counts[i];
-                width += columns * Card + 24;
+                width += teamWidth + 24;
             }
             width -= 24;
             float scale = Mathf.Min(.68f, (((RectTransform)wrapper.parent).rect.width - 48) / width);
@@ -91,16 +93,23 @@ namespace GameJam.MorePlayers
                 else
                 {
                     y = 127;
-                    panel.sizeDelta = wrapper.sizeDelta = new Vector2(((count + 1) / 2) * Card, 264);
+                    panel.sizeDelta = wrapper.sizeDelta = new Vector2(((count + 1) / 2) * Card + score, 264);
                     var group = players[0].transform.parent.parent.GetComponent<LayoutGroup>();
                     if (group != null) group.enabled = false;
+                    if (score > 0)
+                    {
+                        var label = (RectTransform)players[0].transform.parent.parent.Find("TeamScoreArea");
+                        label.anchorMin = label.anchorMax = label.pivot = new Vector2(0, .5f);
+                        label.sizeDelta = new Vector2(score, 100f);
+                        label.anchoredPosition = Vector2.zero;
+                    }
                     for (int i = 0; i < count; i++)
                     {
                         var member = (RectTransform)players[i].transform.parent;
                         member.anchorMin = member.anchorMax = new Vector2(.5f, .5f);
                         int column = i < top ? i : i - top;
                         int members = i < top ? top : count - top;
-                        member.anchoredPosition = new Vector2((column - (members - 1) * .5f) * Card, i < top ? 82 : -82);
+                        member.anchoredPosition = new Vector2((column - (members - 1) * .5f) * Card + score * .5f, i < top ? 82 : -82);
                     }
                 }
             }

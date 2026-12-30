@@ -100,13 +100,20 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultScreen), "Awake")]
-        private static void Cards(UIMinigameResultScreen __instance, ref UIMinigameResultsPlayerResult[] ___m_playerResultsUI)
+        private static void Cards(UIMinigameResultScreen __instance, ref UIMinigameResultsPlayerResult[] ___m_playerResultsUI,
+            ref UIMinigameResultsTeamResult[] ___m_teamResultsUI)
         {
             if (!Plugin.BoardTest) return;
             int n = Plugin.MatchSize;
             Array.Resize(ref __instance.offsetScale, n);
             __instance.offsetScale[n - 1] = new ResultUIOffsetScale { offset = Vector2.zero, scale = Vector3.one };
-            if (GameManager.PlayingTeamMode) return;
+            if (GameManager.PlayingTeamMode)
+            {
+                int teams = GameManager.GetActiveGameTeamCount();
+                Expand(ref ___m_teamResultsUI, teams);
+                if (teams > 4) __instance.placement_delay *= 4f / teams;
+                return;
+            }
             Expand(ref ___m_playerResultsUI, n);
             Array.Resize(ref __instance.placement_positions, n);
             var cards = new Vector3[n];
@@ -154,7 +161,8 @@ namespace GameJam.MorePlayers
             Place(root, Vector2.zero, 1);
             var teams = GameManager.GetMinigameResults().teams;
             int slot = 0;
-            float groupPitch = Mathf.Min(500f, 1010f * Screen.width / Screen.height / teams.Count);
+            int columns = teams.Count > 4 ? (teams.Count + 1) / 2 : teams.Count;
+            float groupPitch = Mathf.Min(teams.Count > 4 ? 320f : 500f, 1010f * Screen.width / Screen.height / columns);
             for (int t = 0; t < teams.Count; ++t)
             {
                 var team = ___m_teamResultsUI[t];
@@ -170,8 +178,25 @@ namespace GameJam.MorePlayers
                 var strip = (RectTransform)team.transform;
                 BrightenName(team);
                 strip.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 790f);
-                Place(strip, new Vector2((t - (teams.Count - 1) * .5f) * groupPitch, -346f), groupPitch / 825f);
+                if (teams.Count > 4)
+                {
+                    // Reclaim the native 120-unit member area now that members
+                    // are under their characters. Fit two 200-unit reward rows.
+                    strip.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 200f);
+                    var details = (RectTransform)strip.Find("TeamScoreArea/TeamStuff");
+                    details.offsetMin = details.offsetMax = Vector2.zero;
+                    ((RectTransform)strip.Find("TeamScoreArea/Separator")).anchoredPosition = Vector2.down * 4f;
+                }
+                Place(strip, RewardPosition(teams.Count, t, groupPitch), groupPitch / 825f);
             }
+        }
+
+        internal static Vector2 RewardPosition(int count, int index, float pitch)
+        {
+            int first = count > 4 ? (count + 1) / 2 : count;
+            bool upper = index < first;
+            int width = upper ? first : count - first;
+            return new Vector2((index % first - (width - 1) * .5f) * pitch, count <= 4 ? -346f : upper ? -354f : -442f);
         }
 
         private static void BrightenName(Component card)

@@ -13,22 +13,60 @@ namespace GameJam.MorePlayers
         private static readonly float[] Rates = { 1f, 1.5f, 2f, 3f };
         private static int index;
         private static float applied = 1f;
-        private static TMP_Text pauseTitle;
         private static TMP_Text speedHint;
         private static float hideHintAt;
         internal static float Selected => Rates[index];
+        internal static int Index => index;
+        internal static int Count => Rates.Length;
+        internal static bool CanChange => Plugin.BoardTest && Plugin.SupportsSize(Plugin.MatchSize) && NetSystem.IsServer &&
+            GameManager.Board != null && GameManager.Minigame == null;
 
         internal static bool CanAccelerate(GameBoardState board, bool bot, BoardPlayerState state, bool challenge = false)
         {
             if (challenge) return false;
-            if (board == GameBoardState.SpawnGoal || board == GameBoardState.PrePlayTurns) return true;
-            if (board != GameBoardState.PlayTurns) return false;
+            if (board != GameBoardState.PlayTurns && board != GameBoardState.SpawnGoal &&
+                board != GameBoardState.PrePlayTurns) return false;
             return bot || state == BoardPlayerState.Idle || state == BoardPlayerState.Moving ||
                 state == BoardPlayerState.MoveArc || state == BoardPlayerState.MoveOffset ||
                 state == BoardPlayerState.MoveJump || state == BoardPlayerState.MoveTeleport;
         }
 
-        private static string Label => "棋盘倍速 " + Selected.ToString("0.#") + "×   F6 -   F7 +   F5 重置";
+        // These native items have finished collecting input once Use has run.
+        // A present can still open a selection screen, and an arcade challenge
+        // involves another player even when initiated by a bot.
+        internal static bool Automatic(Item item) =>
+            item is RocketSkewerItem || item is BoxingGloveItem || item is BeeHiveItem ||
+            item is ShotgunItem || item is GigaLaserItem || item is EnlargeRayItem ||
+            item is LightSwordsItem || item is WreckingBallItem || item is NukeBarrelItem ||
+            item is SwapItem || item is MagnetItem || item is TopHatItem;
+
+        internal static bool SafeAction(BoardActionType action, SimpleBoardAction simple) =>
+            action != BoardActionType.ShellGame && action != BoardActionType.LoadMinigame &&
+            action != BoardActionType.ShowMinigameResults && action != BoardActionType.ShowWinner &&
+            simple != SimpleBoardAction.ChooseMinigame && simple != SimpleBoardAction.StartMinigame &&
+            simple != SimpleBoardAction.RollDiceTurnOrder;
+
+        private static bool SafePhase(GameBoardController board)
+        {
+            if (!CanAccelerate(board.BoardState, false, BoardPlayerState.Idle) ||
+                !SafeAction(board.CurActionType, board.CurSimpleActionType)) return false;
+            var current = board.CurPlayer;
+            if (current == null) return true;
+            if (current.GamePlayer == null) return false;
+            var item = current.EquippedItem;
+            if (item is ChallengeItem || item is PresentItem || item is MOD_Item) return false;
+            if (board.BoardState == GameBoardState.PlayTurns)
+            {
+                if (current.PlayerState == BoardPlayerState.ItemUsing)
+                    return Automatic(item) && (item.CurState == Item.ItemState.Using ||
+                        (item.CurState == Item.ItemState.Finished && board.CurSimpleActionType == SimpleBoardAction.FinishUsingItem));
+                if (board.CurActionType == BoardActionType.Wait &&
+                    ((current.PlayerState == BoardPlayerState.GetTurnInput && !current.IsRollingDice) ||
+                     (current.PlayerState == BoardPlayerState.CompletedInteraction && !current.IsInInteractionSession)))
+                    return true;
+            }
+            return CanAccelerate(board.BoardState, current.GamePlayer.IsAI, current.PlayerState);
+        }
 
         [HarmonyPrefix, HarmonyPatch(typeof(GameBoardController), "SetState")]
         private static void RestoreBeforePhase(GameBoardState new_state)
@@ -65,32 +103,26 @@ namespace GameJam.MorePlayers
         [HarmonyPrefix, HarmonyPatch(typeof(BoardPlayer), "SetState")]
         private static void RestoreBeforeInput(BoardPlayer __instance, BoardPlayerState newState)
         {
-            if (applied > 1f && Plugin.BoardTest && !CanAccelerate(GameBoardState.PlayTurns, false, newState)
-                && __instance.GamePlayer != null && !__instance.GamePlayer.IsAI)
+            if (applied <= 1f || !Plugin.BoardTest || __instance.GamePlayer == null) return;
+            if (!CanAccelerate(GameBoardState.PlayTurns, __instance.GamePlayer.IsAI, newState) ||
+                ((newState == BoardPlayerState.ItemEquipped || newState == BoardPlayerState.ItemUsing) &&
+                 !Automatic(__instance.EquippedItem)))
                 Apply(1f);
         }
 
-        [HarmonyPostfix, HarmonyPatch(typeof(UIPauseScreen), "ShowScreen")]
-        private static void SpeedHint(TextMeshProUGUI ___m_titleText)
-        {
-            if (!Plugin.BoardTest || Plugin.FriendsMatch || !NetSystem.IsServer || GameManager.Minigame != null) return;
-            pauseTitle = ___m_titleText;
-            pauseTitle.text = Label;
-        }
+        internal static void Change(int direction) =>
+            SetIndex(direction == 0 ? 0 : Mathf.Clamp(index + direction, 0, Count - 1));
 
-        internal static void Change(int direction)
+        internal static void SetIndex(int value)
         {
-            if (!Plugin.BoardTest || Plugin.FriendsMatch || !NetSystem.IsServer || GameManager.Board == null || GameManager.Minigame != null) return;
-            index = direction == 0 ? 0 : Mathf.Clamp(index + direction, 0, Rates.Length - 1);
-            if (GameManager.IsGamePaused)
-            {
-                if (pauseTitle != null) pauseTitle.text = Label;
-            }
-            else ShowHint();
+            if (!CanChange || value < 0 || value >= Count) return;
+            index = value;
+            if (index == 0 || Plugin.FriendsMatch) Apply(1f);
+            if (!GameManager.IsGamePaused) ShowHint();
         }
 
         // The native large-message area is often busy showing turn order or dice prompts.
-        private static void ShowHint()
+        private static void ShowHint(bool failed = false)
         {
             if (speedHint == null)
             {
@@ -107,32 +139,31 @@ namespace GameJam.MorePlayers
                 rect.sizeDelta = new Vector2(210, 48);
                 rect.anchoredPosition = new Vector2(-15, 0);
             }
-            speedHint.text = "棋盘 " + Selected.ToString("0.#") + "×";
+            speedHint.text = failed ? "未同步 1×" : "棋盘 " + Selected.ToString("0.#") + "×";
             speedHint.gameObject.SetActive(true);
             hideHintAt = Time.unscaledTime + 1.8f;
         }
 
         internal static void Tick()
         {
-            if (Plugin.FriendsMatch) return;
             if (speedHint != null && speedHint.gameObject.activeSelf && Time.unscaledTime >= hideHintAt)
                 speedHint.gameObject.SetActive(false);
             var board = GameManager.Board;
-            if (board != null && GameManager.Minigame == null && NetSystem.IsServer)
+            if (CanChange)
             {
                 if (Input.GetKeyDown(KeyCode.F5)) Change(0);
                 if (Input.GetKeyDown(KeyCode.F6)) Change(-1);
                 if (Input.GetKeyDown(KeyCode.F7)) Change(1);
             }
-            bool fast = false;
-            if (board != null && GameManager.Minigame == null && NetSystem.IsServer &&
-                NetSystem.PlayerCount == 1 && !GameManager.IsGamePaused && index > 0)
-            {
-                var current = board.CurPlayer;
-                fast = CanAccelerate(board.BoardState, current != null && current.GamePlayer.IsAI,
-                    current != null ? current.PlayerState : BoardPlayerState.Idle,
-                    current != null && current.EquippedItem != null && current.EquippedItem is ChallengeItem);
-            }
+            int requested = index;
+            bool synced = Plugin.FriendsMatch ? BoardSpeedSync.Tick(ref index) :
+                NetSystem.IsServer && NetSystem.PlayerCount == 1;
+            if (requested != 0 && index == 0 && CanChange) ShowHint(true);
+            // In a friends match Esc opens only the local menu. The board keeps
+            // running on every machine. Apply still preserves a real pause.
+            bool fast = synced && index > 0 && Plugin.SupportsSize(Plugin.MatchSize) &&
+                board != null && GameManager.Minigame == null &&
+                (Plugin.FriendsMatch || !GameManager.IsGamePaused) && SafePhase(board);
             Apply(fast ? Selected : 1f);
         }
 
@@ -152,7 +183,7 @@ namespace GameJam.MorePlayers
             Apply(1f);
             applied = 1f;
             index = 0;
-            pauseTitle = null;
+            BoardSpeedSync.Reset();
             if (speedHint != null) Object.Destroy(speedHint.gameObject);
             speedHint = null;
         }
