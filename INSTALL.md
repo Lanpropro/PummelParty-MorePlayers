@@ -6,12 +6,14 @@
 
 ## 安装
 
-1. 退出游戏。在 Steam 库中右键 Pummel Party，选择「管理 → 浏览本地文件」。确认目录内有 `PummelParty.exe` 和 `PummelParty_Data`。记录已有文件，备份配置和存档，核对备份可读。
-2. 使用 [BepInEx 5.4.23.5 官方 Windows x64 压缩包](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/BepInEx_win_x64_5.4.23.5.zip)。如尚未安装，将包内文件解压到游戏根目录，使 `winhttp.dll` 与游戏 EXE 同级。已有同版本加载器可跳过。发现其他加载器或同名文件时先核对，避免覆盖。
-3. 将 `MorePlayers-0.7.0-friends-test.zip` 中的 `BepInEx` 目录合并到游戏根目录。最终位置应为 `BepInEx/plugins/MorePlayers/MorePlayers.dll`。升级时先将旧版插件移出游戏目录保存。无需替换游戏 DLL。
-4. 从 Steam 正常启动，等主菜单出现。检查 `BepInEx/LogOutput.log` 有 `MorePlayers 0.7.0 loaded`。若出现 `Unsupported Assembly-CSharp`、补丁异常或没有加载提示，请退出并核对版本。
+1. 退出游戏。Steam 库右键 Pummel Party → 管理 → 浏览本地文件，找到 PummelParty.exe 所在目录。先备份已有插件、配置和存档。
+2. 首次安装用 MorePlayers-0.7.0-Win64-Full.zip。将压缩包内的全部内容直接解压到上一步的目录。不要多套一层同名文件夹。随附的 Docs 目录仅含文档及对应源码，无需再解压或运行任何脚本。
+3. 确认 winhttp.dll、doorstop_config.ini、BepInEx 文件夹与 PummelParty.exe 同级。插件应位于 BepInEx/plugins/MorePlayers/MorePlayers.dll。
+4. 从 Steam 正常启动。BepInEx/LogOutput.log 中应有 MorePlayers 0.7.0 loaded。若出现 Unsupported Assembly-CSharp、补丁异常或没有加载提示，请退出并核对版本。
 
-加载器原包 SHA-256 为 `82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4`。候选包不包含加载器。
+已有加载器时，如果发现同名文件或解压时提示覆盖，请暂停并核实。已安装 BepInEx 5.4.23.5 的电脑只需用插件单包 MorePlayers-0.7.0-friends-test.zip，先把旧版 MorePlayers.dll 移出游戏目录，再合并单包里的 BepInEx 目录。已装同版插件无需重复安装。
+
+整合包已包含 [BepInEx 5.4.23.5 官方 Windows x64 版](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5)。原始加载器压缩包 SHA-256 为 82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4。整合包的第三方说明在 BepInEx/plugins/MorePlayers/Docs/THIRD-PARTY.txt。
 
 ## 和好友开第一局
 
@@ -61,4 +63,4 @@
 
 ## 停用与回退
 
-退出游戏后，把本次新增的 `MorePlayers.dll` 移到游戏目录外，再启动核对普通大厅。若要回退到 0.6.0 本机棋盘版，将备份的旧版 DLL 放回原位。若要卸载本次新装的 BepInEx，按安装前后清单移出新增的 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`changelog.txt` 及新增的加载器文件。保留旧插件和后来修改的配置，避免整目录删除。仅在需要时从已核对的备份恢复。
+退出游戏，移出 BepInEx/plugins/MorePlayers/MorePlayers.dll 即可停用扩容。回退旧版时放回自己备份的 DLL。若是首次装加载器，且没有其他插件依赖它，按 ZIP 中的文件清单移出本次新增的 winhttp.dll、doorstop_config.ini、.doorstop_version、MorePlayers-README.txt 及 BepInEx 内对应文件。保留已有文件、后来修改的配置和其他插件。如需恢复原有文件，请使用安装前的备份。

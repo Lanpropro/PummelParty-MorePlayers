@@ -1,0 +1,65 @@
+MorePlayers 0.7.0  整合包第三方组件
+
+仅随 Windows x64 整合包提供。官方加载器及组件保持原样，适用各自的许可。
+以下文件名均相对于本说明所在的 Docs 目录。文档和对应源码无需安装或运行。
+
+BepInEx 5.4.23.5
+https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5
+BepInEx.dll、BepInEx.Preloader.dll
+BepInEx.txt (MIT)
+Copyright © Bepis 2018
+Copyright © Bepis 2019
+UnityInjector - SafeConsole.cs
+Copyright (c) Usagirei 2015 - 2015
+
+BepInEx.Harmony 2.0.0.0 / HarmonyXInterop 1.0.0.0
+https://github.com/BepInEx/BepInEx.Harmony/tree/d4cdcb4cdeac14a0b77012165f5f5a9f5032a9fa
+0Harmony20.dll、BepInEx.Harmony.dll、HarmonyXInterop.dll
+BepInEx.Harmony.txt (MIT)
+Copyright © Bepis 2019
+
+HarmonyX 2.9.0
+https://github.com/BepInEx/HarmonyX/tree/v2.9.0
+0Harmony.dll
+HarmonyX.txt、Harmony.txt (MIT)
+Copyright © BepInEx 2022
+JetBrains.Annotations.cs (MIT, HarmonyX.txt)
+Copyright (c) 2016 JetBrains http://www.jetbrains.com
+HarmonyLib.Tools.TypeNameHelper (Apache-2.0.txt)
+Copyright (c) .NET Foundation. All rights reserved.
+Adapted from https://github.com/benaadams/Ben.Demystifier/blob/master/src/Ben.Demystifier/TypeNameHelper.cs
+
+Mono.Cecil 0.10.4
+https://github.com/jbevain/cecil/tree/0.10.4
+Mono.Cecil.dll、Mono.Cecil.Mdb.dll、Mono.Cecil.Pdb.dll、Mono.Cecil.Rocks.dll
+Cecil.txt (MIT)
+Copyright © 2008 - 2018 Jb Evain
+Copyright (C) 2003 Motus Technologies Inc.
+Copyright (C) 2004-2006 Novell Inc.
+Copyright (C) 2002 Ximian, Inc. http://www.ximian.com
+Copyright (C) 2003 Ximian, Inc.
+Copyright (C) 2005 Novell, Inc. http://www.novell.com
+Copyright (C) 2008 Juerg Billeter
+Copyright (C) 2012 Xamarin Inc.
+
+Microsoft.Cci.Pdb (Cci.Pdb.txt, Microsoft Public License)
+Copyright (C) Microsoft Corporation. All Rights Reserved.
+Copyright (c) Microsoft. All rights reserved.
+This code is licensed under the Microsoft Public License.
+THIS CODE IS PROVIDED *AS IS* WITHOUT WARRANTY OF
+ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING ANY
+IMPLIED WARRANTIES OF FITNESS FOR A PARTICULAR
+PURPOSE, MERCHANTABILITY, OR NON-INFRINGEMENT.
+
+MonoMod 22.01.29.01 / MonoMod.Common
+https://github.com/MonoMod/MonoMod/tree/v22.01.29.01
+https://github.com/MonoMod/MonoMod.Common/tree/aceda0b47aa6b17faac4f0889bb9b4621194da4c
+MonoMod.RuntimeDetour.dll、MonoMod.Utils.dll
+MonoMod.txt、MonoMod.Common.txt (MIT)
+Copyright 2022 0x0ade
+
+UnityDoorstop 4.5.0
+https://github.com/NeighTools/UnityDoorstop/tree/33dab9a6733862eb81869ff08431d9478b28784b
+winhttp.dll 由 NeighTools 和项目贡献者提供，未经修改，不提供担保。
+UnityDoorstop.txt (GNU Lesser General Public License 2.1)
+随附的 UnityDoorstop-4.5.0-source.zip 包含对应版本的完整源码和构建脚本。

@@ -2,7 +2,14 @@
 
 **MorePlayers 0.7.0 开放 Steam 好友私房开局测试。** 每人一台电脑和一个 Steam 账号，全员安装同版插件。真人与 AI 合计 9–16 人。目标为 16 名真人完整对局，尚未用第二个账号完成邀请和跨机验收。
 
-好友测试包 · [安装与回退](INSTALL.md) · 8 张本机实机图
+首次安装 · Windows x64 整合包 · 仅插件 · [安装与回退](INSTALL.md) · 8 张本机实机图
+
+### 0.7.0 直接解压版
+
+- 适用 Steam Windows x64 版 1.14.1k，BuildID 20246854。首次安装时退出游戏，打开 Steam「管理 → 浏览本地文件」，把 ZIP 全部内容直接解压到 `PummelParty.exe` 所在目录。已装同版 BepInEx 的电脑用插件单包。不要覆盖其他加载器和现有配置。
+- 整合包使用[官方 BepInEx 5.4.23.5 x64](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5) 的 22 项文件，通用更新日志移入文档目录，运行文件保持原路径。附[第三方声明](THIRD-PARTY.txt)、各组件许可和 [UnityDoorstop 4.5.0](https://github.com/NeighTools/UnityDoorstop/tree/33dab9a6733862eb81869ff08431d9478b28784b) 对应源码，均位于 `BepInEx/plugins/MorePlayers/Docs`，无需操作。根目录的 `MorePlayers-README.txt` 包含使用说明。停用时退出游戏，移出插件 DLL。
+- 已在独立空目录解压，核对 36 项内容、启动配置和预加载文件路径。22 个加载器文件与实测安装逐项一致，唯一的插件 DLL 与 0.7.0 实测版一致。26 组离线检查通过，另测单包目录结构和异常加载器拒绝打包。此次只验证打包，未重新启动游戏，跨机验收仍待进行。
+- 整合包 SHA-256 为 `A0BA561C10C6115BCBD1508D7BB8615465188A97C60FB3C0A258BB986D0CFBB5`。
 
 ## 0.7.0 邀请与开局
 
@@ -129,11 +136,14 @@
 
 PowerShell 7、Visual Studio 2022 Build Tools 的 Roslyn 编译器和正版游戏的 `PummelParty_Data/Managed`。将官方加载器包解压到 `work/BepInEx5/`，使 `BepInEx/core` 位于其下。使用自带的 HarmonyX 和 Mono.Cecil。接口核对使用 [ILSpyCmd 9.1.0.7988](https://www.nuget.org/packages/ilspycmd/9.1.0.7988)，构建无需该工具。
 
-在本目录执行以下命令。打包会先编译并运行离线检查，成功后核对 ZIP 内两项文件的路径和内容哈希。可以单独执行 `build.ps1`、`test.ps1`，通过 `-Core`、`-Csc` 指定工具位置。
+在本目录执行以下命令。默认构建仅插件包，传入 `-Full` 构建整合包，输出均在 `work/`。两种方式都先编译并运行离线检查，随后逐项复核 ZIP 内文件路径和内容哈希。也可以单独执行 `build.ps1`、`test.ps1`，通过 `-Core`、`-Csc` 指定工具位置。
+
+整合包还需要将官方原包 `BepInEx_win_x64_5.4.23.5.zip` 保存为 `work/BepInEx.zip`。脚本核对上游发布的 SHA-256，再逐项校验 `work/BepInEx5/` 中的文件。首次构建按[来源清单](tools/bundle-sources.csv)获取缺失的许可与源码，在 `work/legal-5.4.23.5/` 缓存并核对 SHA-256。若校验失败，先复核上游文件。整合包安装时不需要联网下载依赖。
 
 ```powershell
 $Managed = Read-Host 'PummelParty_Data/Managed'
 ./package.ps1 -Managed $Managed
+./package.ps1 -Managed $Managed -Full
 ```
 
 离线测试使用内存副本。普通桌面进程直接注册补丁曾触发 `System.Security.SecurityException`，现隔离 Unity 原生调用、初始化、外观、翻译、原版展示数据与界面。未修改磁盘上的游戏程序集。
