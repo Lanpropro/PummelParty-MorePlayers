@@ -58,7 +58,7 @@ namespace GameJam.MorePlayers
         [HarmonyPostfix, HarmonyPatch(typeof(GameManager), "VERSION", MethodType.Getter)]
         internal static void MarkVersion(ref string __result)
         {
-            if (Plugin.Active) __result += Plugin.Tag + Plugin.Version;
+            if (Plugin.Active) __result += Plugin.Tag + Plugin.ProtocolVersion;
         }
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIController), "OnLobbyCreated")]
@@ -111,7 +111,7 @@ namespace GameJam.MorePlayers
             if (!Plugin.Active && !version.Contains(Plugin.Tag)) return true;
             if (Plugin.Active || NetSystem.IsConnected || NetSystem.IsConnecting || GameManager.LobbyController != null
                 || !int.TryParse(SteamMatchmaking.GetLobbyData(id, "Visibility"), out int visibility)
-                || !IsPrivate(visibility) || version != GameManager.VERSION + Plugin.Tag + Plugin.Version)
+                || !IsPrivate(visibility) || version != GameManager.VERSION + Plugin.Tag + Plugin.ProtocolVersion)
             {
                 if (result.m_ulSteamIDLobby != GameManager.CurrentLobby) SteamMatchmaking.LeaveLobby(id);
                 Plugin.Notify("请先退出当前房间，并核对好友房类型和插件版本");
@@ -129,7 +129,11 @@ namespace GameJam.MorePlayers
         }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIController), "Disconnected")]
-        private static void Disconnected() => Left();
+        private static void Disconnected(UIController __instance, NetworkDisconnectReason reason)
+        {
+            GuestJoin.Disconnected(__instance, reason);
+            Left();
+        }
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIController), "LeaveMultiplayerLobby")]
         private static void Left()

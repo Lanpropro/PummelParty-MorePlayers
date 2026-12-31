@@ -1,23 +1,30 @@
-# MorePlayers 0.8.0 · 9–16 人私房测试
+# MorePlayers 0.8.1 · 9–16 人私房测试
 
-**房主和参与测试的好友都要使用同版插件。** 每名真人用一台 Windows 电脑和一个 Steam 账号。建议先用两台电脑加七个机器人试跑。仅在熟人私房测试。旧版已有两名真人跑完一轮，新版本的好友同步尚待跨机复测。不要使用正式存档。
+**0.8.1 与 0.8.0 使用相同房间协议，已在 0.8.0 房间的玩家可保持原状。** 每名真人用一台 Windows 电脑和一个 Steam 账号。建议先用两台电脑加七个机器人试跑。仅在熟人私房测试。旧版已有两名真人跑完一轮，新版本的好友同步尚待跨机复测。不要使用正式存档。
 
 适用于 Steam Windows x64 版 Pummel Party `1.14.1k`，BuildID `20246854`。插件为非官方扩展，未确认开发商明确允许这种联机修改。仅在具备相应许可的环境用于好友或邀请房。人机不占 Steam 连接，无法验证多人跨机同步。
+
+## 已装 0.8.0 但进房卡在 8 个空位
+
+1. 只需进不去的玩家退出游戏，先把原来的 MorePlayers.dll 备份到游戏目录外。解压 MorePlayers-0.8.1-friends-test.zip 到 PummelParty.exe 所在目录，替换同路径的插件。不要把旧 DLL 留在 plugins 内。
+2. 从 Steam 启动，核对日志中出现 MorePlayers 0.8.1 loaded。等到主菜单加载完毕，等房主的连接名单刷新后再接受一次邀请。房主无需重开 0.8.0 房间。
+3. 先等待房主确认，再同步大厅。进入后应能看到实际玩家与地图。若仍断开，重启前保留 BepInEx/LogOutput.log 与 Player.log，重点查看 Guest join 开头的记录。分享前去掉昵称、账号和网络地址。需要回退时退出游戏，换回备份的 0.8.0 插件。
+4. 该补丁仅调整扩容客人的 Steam 连接确认与进入大厅的时机。已经离线验证，尚待失败玩家跨机复测。无法保证解决所有网络超时。
 
 ## 安装
 
 1. 退出游戏。Steam 库右键 Pummel Party → 管理 → 浏览本地文件，找到 PummelParty.exe 所在目录。先备份已有插件、配置和存档。
-2. 首次安装用 MorePlayers-0.8.0-Win64-Full.zip。将压缩包内的全部内容直接解压到上一步的目录。不要多套一层同名文件夹。随附的 Docs 目录仅含文档及对应源码，无需再解压或运行任何脚本。
+2. 首次安装用 MorePlayers-0.8.1-Win64-Full.zip。将压缩包内的全部内容直接解压到上一步的目录。不要多套一层同名文件夹。随附的 Docs 目录仅含文档及对应源码，无需再解压或运行任何脚本。
 3. 确认 winhttp.dll、doorstop_config.ini、BepInEx 文件夹与 PummelParty.exe 同级。插件应位于 BepInEx/plugins/MorePlayers/MorePlayers.dll。
-4. 从 Steam 正常启动。BepInEx/LogOutput.log 中应有 MorePlayers 0.8.0 loaded。若出现 Unsupported Assembly-CSharp、补丁异常或没有加载提示，请退出并核对版本。
+4. 从 Steam 正常启动。BepInEx/LogOutput.log 中应有 MorePlayers 0.8.1 loaded。若出现 Unsupported Assembly-CSharp、补丁异常或没有加载提示，请退出并核对版本。
 
-已有加载器时，如果发现同名文件或解压时提示覆盖，请暂停并核实。已安装 BepInEx 5.4.23.5 的电脑只需用插件单包 MorePlayers-0.8.0-friends-test.zip，先把旧版 MorePlayers.dll 移出游戏目录，再合并单包里的 BepInEx 目录。已装同版插件无需重复安装。
+已有加载器时，如果发现同名文件或解压时提示覆盖，请暂停并核实。已安装 BepInEx 5.4.23.5 的电脑只需用插件单包 MorePlayers-0.8.1-friends-test.zip，先把旧版 MorePlayers.dll 移出游戏目录，再合并单包里的 BepInEx 目录。已装同版插件无需重复安装。
 
 整合包已包含 [BepInEx 5.4.23.5 官方 Windows x64 版](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5)。原始加载器压缩包 SHA-256 为 82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4。整合包的第三方说明在 BepInEx/plugins/MorePlayers/Docs/THIRD-PARTY.txt。
 
 ## 和好友开第一局
 
-1. 双方都安装 0.8.0，从 Steam 启动游戏。确认 Steam 游戏内覆盖已开启。客人先留在主菜单。
+1. 双方使用 0.8.0 或 0.8.1，从 Steam 启动游戏。确认 Steam 游戏内覆盖已开启。客人先留在主菜单。
 2. 房主在「多人游戏 → 创建游戏 → 游戏类型」下拉框向下滚动，选择带 **9–16人** 字样的「仅限邀请」或「仅限好友」。普通选项仍是原版房。先用默认规则和原版棋盘。
 3. 点击大厅底部绿色 **邀请好友**，在 Steam 面板选择好友。对方接受后会自动识别扩容房，无需按 F8 或自己建房。先让真人入座，再用「添加 AI」补到 9–16 席。例如房主和一位好友加 7 个 AI 共 9 席。若 AI 占满，先移除 AI 并让未入座的客人重新加入。
 4. 房主用右侧原版箭头设置人数上限、地图、回合数、奖杯目标与回合长度。人数上限为 9–16，默认 16。降低上限会跳过有人占用的席位。若要编辑「游戏规则组」，请在邀请前完成，退出编辑时游戏会保存原版规则。

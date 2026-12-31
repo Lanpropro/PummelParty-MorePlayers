@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,7 +17,9 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.8.0";
+        internal const string Version = "0.8.1";
+        // 0.8.1 only changes guest transport and presentation. The lobby wire format is unchanged.
+        internal const string ProtocolVersion = "0.8.0";
         internal const int Seats = 16;
         internal static int MatchSize { get; private set; }
         internal static bool SupportsSize(int count) => count >= 9 && count <= Seats;
@@ -88,6 +90,7 @@ namespace GameJam.MorePlayers
                 if (Creating(ui)) NativeLobby.ConfigureRoomTypes(ui);
                 return;
             }
+            GuestJoin.Tick(ui);
             if (HostPending && Time.realtimeSinceStartup > SteamDeadline)
             {
                 HostPending = false;
@@ -119,12 +122,14 @@ namespace GameJam.MorePlayers
             NetSystem.MaxPossibleConnections = Seats;
             NetSystem.SetMaxConnections(Seats);
             if (hosting) NetGameServer.MaxConnections = Seats;
+            else GuestJoin.Start();
             instance.Logger.LogInfo(hosting ? "Private lobby test: hosting" : "Private lobby test: joining");
         }
 
         internal static void End()
         {
             if (!Active) return;
+            GuestJoin.Reset();
             BoardSupport.RestoreStats();
             HostSpeed.Reset();
             FriendsMatch = false;
@@ -140,6 +145,8 @@ namespace GameJam.MorePlayers
             HostPending = Closing = Active = false;
             instance.Logger.LogInfo("Private lobby test ended");
         }
+
+        internal static void LogJoin(string message) => instance.Logger.LogInfo("Guest join: " + message);
 
         internal static void Notify(string message)
         {
