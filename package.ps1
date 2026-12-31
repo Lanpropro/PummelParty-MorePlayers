@@ -16,6 +16,7 @@ $version = [Reflection.AssemblyName]::GetAssemblyName($dll).Version.ToString(3)
 $archive = Join-Path $work "MorePlayers-$version-friends-test.zip"
 $files = [ordered]@{
     'BepInEx/plugins/MorePlayers/MorePlayers.dll' = $dll
+    'BepInEx/plugins/MorePlayers/Docs/MorePlayers-LICENSE.txt' = Join-Path $PSScriptRoot 'LICENSE'
 }
 
 if ($Full) {
