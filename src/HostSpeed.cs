@@ -15,6 +15,7 @@ namespace GameJam.MorePlayers
         private static float applied = 1f;
         private static TMP_Text speedHint;
         private static float hideHintAt;
+        private static bool pending;
         internal static float Selected => Rates[index];
         internal static int Index => index;
         internal static int Count => Rates.Length;
@@ -117,12 +118,13 @@ namespace GameJam.MorePlayers
         {
             if (!CanChange || value < 0 || value >= Count) return;
             index = value;
+            Debug.Log($"[MorePlayers] Board speed selected: level={index}");
             if (index == 0 || Plugin.FriendsMatch) Apply(1f);
-            if (!GameManager.IsGamePaused) ShowHint();
+            if (!GameManager.IsGamePaused) ShowHint(BoardSpeedSync.Pending);
         }
 
         // The native large-message area is often busy showing turn order or dice prompts.
-        private static void ShowHint(bool failed = false)
+        private static void ShowHint(bool waiting)
         {
             if (speedHint == null)
             {
@@ -139,7 +141,7 @@ namespace GameJam.MorePlayers
                 rect.sizeDelta = new Vector2(210, 48);
                 rect.anchoredPosition = new Vector2(-15, 0);
             }
-            speedHint.text = failed ? "未同步 1×" : "棋盘 " + Selected.ToString("0.#") + "×";
+            speedHint.text = waiting ? "同步中 1×" : "棋盘 " + Selected.ToString("0.#") + "×";
             speedHint.gameObject.SetActive(true);
             hideHintAt = Time.unscaledTime + 1.8f;
         }
@@ -155,10 +157,11 @@ namespace GameJam.MorePlayers
                 if (Input.GetKeyDown(KeyCode.F6)) Change(-1);
                 if (Input.GetKeyDown(KeyCode.F7)) Change(1);
             }
-            int requested = index;
+            bool wasPending = pending;
             bool synced = Plugin.FriendsMatch ? BoardSpeedSync.Tick(ref index) :
                 NetSystem.IsServer && NetSystem.PlayerCount == 1;
-            if (requested != 0 && index == 0 && CanChange) ShowHint(true);
+            pending = BoardSpeedSync.Pending;
+            if (wasPending != pending && CanChange && !GameManager.IsGamePaused) ShowHint(pending);
             // In a friends match Esc opens only the local menu. The board keeps
             // running on every machine. Apply still preserves a real pause.
             bool fast = synced && index > 0 && Plugin.SupportsSize(Plugin.MatchSize) &&
@@ -183,6 +186,7 @@ namespace GameJam.MorePlayers
             Apply(1f);
             applied = 1f;
             index = 0;
+            pending = false;
             BoardSpeedSync.Reset();
             if (speedHint != null) Object.Destroy(speedHint.gameObject);
             speedHint = null;

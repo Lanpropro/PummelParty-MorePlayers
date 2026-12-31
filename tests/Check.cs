@@ -64,6 +64,12 @@ namespace GameJam.MorePlayers
                         il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
                         continue;
                     }
+                    if (method.DeclaringType.FullName == "UnityEngine.Input" && method.Name.StartsWith("GetKeyDown"))
+                    {
+                        il.Emit(Mono.Cecil.Cil.OpCodes.Ldc_I4_0);
+                        il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+                        continue;
+                    }
                     if (method.DeclaringType.FullName == "UnityEngine.DebugLogHandler" && method.Name == "Internal_Log")
                     {
                         il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
@@ -167,7 +173,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 142 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 143 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");

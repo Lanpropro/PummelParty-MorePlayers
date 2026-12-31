@@ -16,13 +16,17 @@ namespace GameJam.MorePlayers
         // enter the game's snapshot decoder, which uses the low bit as a flag.
         internal const uint Tag = 0x315350F0;
         internal enum Kind : byte { Offer, Ack, Commit }
-        private const float Timeout = 3f;
+        private const float Timeout = 6f;
         private const float Refresh = 1f;
         private static readonly List<NetConnection> peers = new List<NetConnection>();
         private static readonly HashSet<NetConnection> waiting = new HashSet<NetConnection>();
         private static int requested, committed;
         private static uint ticket;
-        private static float expiry, refreshAt, offerDeadline;
+        private static float expiry, refreshAt, offerDeadline, retryAt;
+        private static string lastIssue;
+        internal static bool Pending => Plugin.FriendsMatch && NetSystem.IsServer && HostSpeed.Index > 0 &&
+            committed != HostSpeed.Index;
+        internal static int Confirmed => peers.Count - waiting.Count;
 
         internal static bool IsOurs(NetIncomingMessage message) =>
             message.DeliveryMethod == NetDeliveryMethod.ReliableOrdered && message.SequenceChannel == Channel &&
@@ -37,7 +41,10 @@ namespace GameJam.MorePlayers
             message.Write((byte)kind);
             message.Write((byte)rate);
             var result = peer.SendMessage(message, NetDeliveryMethod.ReliableOrdered, Channel);
-            return result == NetSendResult.Sent || result == NetSendResult.Queued;
+            if (result != NetSendResult.Sent && result != NetSendResult.Queued) return false;
+            // Both game peers have AutoFlushSendQueue disabled. This also runs after the native send tick.
+            peer.Peer.FlushSendQueue();
+            return true;
         }
 
         private static bool Broadcast(Kind kind, int rate)
@@ -96,7 +103,9 @@ namespace GameJam.MorePlayers
         private static bool Roster()
         {
             int count = NetSystem.PlayerCount - 1;
-            if (count < 1 || count >= Plugin.Seats || NetGameServer.NetServer?.ConnectionsCount != count ||
+            // Count game participants, not pending or stale transport connections.
+            if (count < 1 || count >= Plugin.Seats || NetGameServer.NetServer == null ||
+                NetSystem.UserCount != NetSystem.PlayerCount ||
                 (peers.Count != 0 && peers.Count != count)) return false;
             bool capture = peers.Count == 0;
             for (int i = 0; i < count; ++i)
@@ -121,9 +130,16 @@ namespace GameJam.MorePlayers
                 index = NetSystem.IsConnected && now < expiry ? committed : 0;
                 return index > 0;
             }
-            if (requested == 0 && index == 0) return false;
-            if (!NetSystem.IsConnected || index == 0 || !Roster() ||
-                (requested == index && now >= expiry)) return Stop(ref index);
+            if (index == 0)
+            {
+                if (requested != 0 || retryAt != 0) Reset();
+                return false;
+            }
+            if (now < retryAt) return false;
+            if (!NetSystem.IsConnected || !Roster())
+                return Retry(now, $"roster, players={NetSystem.PlayerCount}, connections={NetGameServer.NetServer?.ConnectionsCount}");
+            if (requested == index && now >= expiry)
+                return Retry(now, $"timeout, confirmed={Confirmed}/{peers.Count}");
 
             if (index != requested || now >= refreshAt)
             {
@@ -137,11 +153,15 @@ namespace GameJam.MorePlayers
                 waiting.Clear();
                 waiting.UnionWith(peers);
                 refreshAt = float.PositiveInfinity;
-                if (!Broadcast(Kind.Offer, requested)) return Stop(ref index);
+                if (!Broadcast(Kind.Offer, requested)) return Retry(now, "offer send");
             }
             if (waiting.Count == 0 && float.IsPositiveInfinity(refreshAt))
             {
-                if (!Broadcast(Kind.Commit, index)) return Stop(ref index);
+                if (!Broadcast(Kind.Commit, index)) return Retry(now, "commit send");
+                if (committed != index)
+                    Debug.Log($"[MorePlayers] Board speed confirmed: level={index}, guests={peers.Count}");
+                retryAt = 0;
+                lastIssue = null;
                 committed = index;
                 expiry = now + Timeout;
                 refreshAt = now + Refresh;
@@ -149,11 +169,13 @@ namespace GameJam.MorePlayers
             return committed == index;
         }
 
-        private static bool Stop(ref int index)
+        // Keep the host's choice. Until a fresh ticket is acknowledged by everyone, run at 1x.
+        private static bool Retry(float now, string reason)
         {
-            if (index != 0) Debug.LogWarning("[MorePlayers] Board speed reset: not all peers confirmed.");
-            index = 0;
+            if (lastIssue != reason) Debug.LogWarning("[MorePlayers] Board speed pending: " + reason);
             Reset();
+            lastIssue = reason;
+            retryAt = now + 2f;
             return false;
         }
 
@@ -163,7 +185,8 @@ namespace GameJam.MorePlayers
             peers.Clear();
             waiting.Clear();
             requested = committed = 0;
-            expiry = refreshAt = offerDeadline = 0;
+            expiry = refreshAt = offerDeadline = retryAt = 0;
+            lastIssue = null;
         }
     }
 }
