@@ -173,7 +173,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 152 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 154 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");

@@ -58,6 +58,8 @@ namespace GameJam.MorePlayers
                 GameManager.SelectPossibleMinigamesThisGame();
                 Check(queued.Count == 1 && ReferenceEquals(queued[0], game) &&
                     GameManager.PossibleMinigameIDs[0] == game.MinigameID, "Late change removes missing workshop game");
+                Set(typeof(GameManager), "minigame_map", new Dictionary<ulong, MinigameDefinition>());
+                Set(typeof(GameManager), "forcedNextMinigame", null);
                 Set(typeof(GameManager), "rand", new Random(42));
                 Set(typeof(GameManager), "LocalPlayedMinigameList", new List<MinigameDefinition>());
                 CheckRotation(game, mod);
@@ -146,6 +148,7 @@ namespace GameJam.MorePlayers
                 game.enabled = true;
                 games.Add(game);
             }
+            var sample = new List<ulong>();
             foreach (int count in new[] { 6, 3, 2, 1 })
             {
                 MinigameEntry.ResetRotation();
@@ -164,6 +167,7 @@ namespace GameJam.MorePlayers
                         var next = GameManager.GetRandomMinigame();
                         Check(next != null && next != mod && seen.Add(next.MinigameID), "Repeat before pool exhausted");
                         Check(!recent.Contains(next.MinigameID), "Too soon after cycle boundary");
+                        if (count == 6 && sample.Count < 10) sample.Add(next.MinigameID);
                         recent.Enqueue(next.MinigameID);
                         if (recent.Count > count / 2) recent.Dequeue();
                     }
@@ -173,6 +177,39 @@ namespace GameJam.MorePlayers
             GameManager.RefreshPossibleMinigamesList();
             Check(GameManager.GetRandomMinigame() == null, "Empty draw");
             System.Console.WriteLine("PASS 120 draws with refresh, duplicate IDs, empty and small pools, cycle boundaries");
+            System.Console.WriteLine("First ten draws, six games: " + string.Join(",", sample));
+            CheckPresent(games, pool, mod);
+        }
+
+        private static void CheckPresent(List<MinigameDefinition> games, List<MinigameDefinition> pool, MinigameDefinition mod)
+        {
+            MinigameEntry.ResetRotation();
+            var present = (PresentItem)FormatterServices.GetUninitializedObject(typeof(PresentItem));
+            GC.SuppressFinalize(present);
+            var map = (Dictionary<ulong, MinigameDefinition>)AccessTools.Field(typeof(GameManager), "minigame_map").GetValue(null);
+            var offer = AccessTools.Method(typeof(PresentItem), "GetThreeMinigameChoices");
+            GameManager.PossibleMinigameIDs.Clear();
+            pool.Add(mod);
+            Check(GameManager.PossibleMinigamesThisGame == 0, "Empty gift blocked");
+            foreach (var game in games)
+            {
+                pool.Add(game);
+                GameManager.PossibleMinigameIDs.Add(game.MinigameID);
+                map.Add(game.MinigameID, game);
+            }
+            var played = new HashSet<ulong>();
+            for (int i = 0; i < games.Count; ++i)
+            {
+                var ids = (ulong[])offer.Invoke(present, null);
+                Check(ids.Length == 3 && new HashSet<ulong>(ids).Count == Math.Min(3, games.Count - i) &&
+                    !played.Overlaps(ids), "Gift choices must follow rotation");
+                GameManager.ForceMinigame(map[ids[1]]);
+                Check(GameManager.GetRandomMinigame().MinigameID == ids[1], "Gift choice ignored");
+                played.Add(ids[1]);
+            }
+            GameManager.ForceMinigame(mod);
+            Check(played.Contains(GameManager.GetRandomMinigame().MinigameID), "Gift outside enabled pool");
+            System.Console.WriteLine("PASS native gift choices, last two and last one, no repeat, respect selection");
         }
 
         internal static void Run()

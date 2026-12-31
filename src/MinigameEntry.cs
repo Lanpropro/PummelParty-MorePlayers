@@ -148,23 +148,15 @@ namespace GameJam.MorePlayers
             recent.Clear();
         }
 
-        [HarmonyPrefix, HarmonyPatch(typeof(GameManager), "GetRandomMinigame")]
-        private static bool Select(ref MinigameDefinition __result, List<MinigameDefinition> ___m_possibleMinigamesThisGame)
+        private static bool ReadyToDraw(MinigameDefinition game) => Supported(game) && game.enabled &&
+            (!game.isWorkshop || game.minigameControllerPfbPath == "SimpleModController");
+
+        private static List<MinigameDefinition> Choices(List<MinigameDefinition> remaining, out int total)
         {
-            if (!IsTest || !NetSystem.IsServer) return true;
-            var remaining = ___m_possibleMinigamesThisGame;
-            GameManager.RefreshPossibleMinigamesList();
             var ids = new HashSet<ulong>();
-            remaining.RemoveAll(game => !Supported(game) || !game.enabled ||
-                (game.isWorkshop && game.minigameControllerPfbPath != "SimpleModController") ||
-                !ids.Add(game.MinigameID));
-            if (remaining.Count == 0)
-            {
-                Debug.LogWarning("[MorePlayers] No enabled compatible minigames. Continuing board.");
-                __result = null;
-                return false;
-            }
-            int total = remaining.Count;
+            remaining.RemoveAll(game => !ReadyToDraw(game) || !ids.Add(game.MinigameID));
+            total = remaining.Count;
+            if (total == 0) return remaining;
             if (drawn.IsSupersetOf(ids)) drawn.Clear();
             remaining.RemoveAll(game => drawn.Contains(game.MinigameID));
             // Avoid the last half of the pool across cycles. Relax oldest first if the pool shrank.
@@ -175,7 +167,54 @@ namespace GameJam.MorePlayers
                 recent.RemoveAt(0);
                 choices = remaining.FindAll(game => !recent.Contains(game.MinigameID));
             }
-            var selected = choices[GameManager.rand.Next(choices.Count)];
+            return choices;
+        }
+
+        // PresentItem checks this before rolling the "choose a game" reward. Its native
+        // filter rejects every nine-player option, even when the preloaded pool is valid.
+        [HarmonyPostfix, HarmonyPatch(typeof(GameManager), "get_PossibleMinigamesThisGame")]
+        private static void PresentCount(ref int __result, List<MinigameDefinition> ___m_possibleMinigamesThisGameMasterList)
+        {
+            if (IsTest && NetSystem.IsServer && !___m_possibleMinigamesThisGameMasterList.Exists(ReadyToDraw))
+                __result = 0;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(PresentItem), "GetThreeMinigameChoices")]
+        private static bool PresentOptions(ref ulong[] __result)
+        {
+            if (!IsTest || !NetSystem.IsServer) return true;
+            var choices = Choices(GameManager.GetPossibleMinigamesList(), out _);
+            int n = Math.Min(3, choices.Count);
+            __result = new ulong[n == 0 ? 0 : 3];
+            for (int i = 0; i < n; i++)
+            {
+                int index = GameManager.rand.Next(choices.Count);
+                __result[i] = choices[index].MinigameID;
+                choices.RemoveAt(index);
+            }
+            // The original selection window expects exactly three cards, even for a single title.
+            for (int i = n; i < __result.Length; i++) __result[i] = __result[i % n];
+            return false;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(GameManager), "GetRandomMinigame")]
+        private static bool Select(ref MinigameDefinition __result, List<MinigameDefinition> ___m_possibleMinigamesThisGame,
+            ref MinigameDefinition ___forcedNextMinigame)
+        {
+            if (!IsTest || !NetSystem.IsServer) return true;
+            GameManager.RefreshPossibleMinigamesList();
+            var remaining = ___m_possibleMinigamesThisGame;
+            var choices = Choices(remaining, out int total);
+            var requested = ___forcedNextMinigame;
+            ___forcedNextMinigame = null;
+            if (choices.Count == 0)
+            {
+                Debug.LogWarning("[MorePlayers] No enabled compatible minigames.");
+                __result = null;
+                return false;
+            }
+            var selected = requested == null ? null : choices.Find(g => g.MinigameID == requested.MinigameID);
+            if (selected == null) selected = choices[GameManager.rand.Next(choices.Count)];
             drawn.Add(selected.MinigameID);
             recent.Add(selected.MinigameID);
             remaining.RemoveAll(game => game.MinigameID == selected.MinigameID);
