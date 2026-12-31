@@ -159,7 +159,7 @@ namespace GameJam.MorePlayers
                 active.Invoke(null, new object[] { test });
                 string version = "1.14.1k";
                 SessionHooks.MarkVersion(ref version);
-                Assert(version == (test ? "1.14.1k-GJLobby-0.10.0" : "1.14.1k"), "0.10.0 wire compatibility");
+                Assert(version == (test ? "1.14.1k-GJLobby-1.0.0" : "1.14.1k"), "1.0.0 wire compatibility");
                 Assert(SlotCapacity.Capacity() == (test ? 16 : 8), "Capacity");
                 Assert(LobbyOnly.Allow() != test, "Launch guard");
                 foreach (var action in new[] { MainMenuButtonEventType.StartGame, MainMenuButtonEventType.LoadSave,

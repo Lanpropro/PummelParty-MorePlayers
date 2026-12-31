@@ -1,7 +1,8 @@
-MorePlayers 0.7.0  整合包第三方组件
+MorePlayers 整合包第三方组件
 
 仅随 Windows x64 整合包提供。官方加载器及组件保持原样，适用各自的许可。
-以下文件名均相对于本说明所在的 Docs 目录。文档和对应源码无需安装或运行。
+许可文本和对应源码位于本说明所在的 Docs 目录，无需安装或运行。
+winhttp.dll 位于游戏根目录，其余加载器 DLL 位于 BepInEx/core。
 
 BepInEx 5.4.23.5
 https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5

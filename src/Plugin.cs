@@ -7,17 +7,17 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.10.0.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
 {
-    [BepInPlugin(Id, "MorePlayers Lobby Test", Version)]
+    [BepInPlugin(Id, "MorePlayers", Version)]
     [BepInProcess("PummelParty.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.10.0";
+        internal const string Version = "1.0.0";
         // All peers must understand the same lobby settings and workshop reports.
         internal const string ProtocolVersion = Version;
         internal const int Seats = 16;
@@ -44,7 +44,7 @@ namespace GameJam.MorePlayers
             instance = this;
             if (typeof(GameManager).Module.ModuleVersionId.ToString() != ModuleId)
             {
-                Logger.LogError("Unsupported Assembly-CSharp. Test mode disabled.");
+                Logger.LogError("Unsupported Assembly-CSharp. MorePlayers disabled.");
                 enabled = false;
                 return;
             }
@@ -123,7 +123,7 @@ namespace GameJam.MorePlayers
             NetSystem.SetMaxConnections(Seats);
             if (hosting) NetGameServer.MaxConnections = Seats;
             else GuestJoin.Start();
-            instance.Logger.LogInfo(hosting ? "Private lobby test: hosting" : "Private lobby test: joining");
+            instance.Logger.LogInfo(hosting ? "Private lobby: hosting" : "Private lobby: joining");
         }
 
         internal static void End()
@@ -144,7 +144,7 @@ namespace GameJam.MorePlayers
             NetSystem.SetMaxConnections(oldLimit);
             NetGameServer.MaxConnections = oldServer;
             HostPending = Closing = Active = false;
-            instance.Logger.LogInfo("Private lobby test ended");
+            instance.Logger.LogInfo("Private lobby ended");
         }
 
         internal static void LogJoin(string message) => instance.Logger.LogInfo("Guest join: " + message);
