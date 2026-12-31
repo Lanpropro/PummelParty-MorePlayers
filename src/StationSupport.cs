@@ -9,12 +9,36 @@ namespace GameJam.MorePlayers
     {
         private const float BankOffset = 128f;
 
-        // Each lane runs the same native sequence independently. Keep the local
-        // human on the original stage, including when their ID is in the second bank.
-        internal static int PlayerAtLane(int lane, int local)
+        // Only a single-machine game can swap lanes for the local human.
+        internal static int PlayerAtLane(int lane, int local) => PlayerAtLane(lane, local, Plugin.FriendsMatch);
+
+        internal static int PlayerAtLane(int lane, int local, bool friends)
         {
+            if (friends) return lane;
             if (lane == local) return local % 8;
             return lane == local % 8 ? local : lane;
+        }
+
+        internal static bool SecondBank(int local, bool friends) => friends && local >= 8;
+
+        // CameraShake animates the child camera in local space. Offset its parent
+        // once at expansion, together with scenery that has no gameplay objects.
+        internal static int Focus(Transform root, string camera, Vector3 offset, params string[] scenery)
+        {
+            var humans = GameManager.GetLocalNonAIPlayers();
+            int local = humans.Count == 0 ? 0 : humans[0].GlobalID;
+            var rig = root.Find(camera);
+            rig.GetComponent<CameraFollow>().enabled = false;
+            if (SecondBank(local, Plugin.FriendsMatch))
+            {
+                rig.position += offset;
+                foreach (var path in scenery)
+                {
+                    var item = root.Find(path);
+                    if (item != null) item.position += offset;
+                }
+            }
+            return local;
         }
 
         // Gift expiry uses absolute world Z. Move only in X, beyond the 100-unit
@@ -29,15 +53,14 @@ namespace GameJam.MorePlayers
             var original = controller.SpawnPoints;
             if (original.Length >= count) return true;
 
-            int local = GameManager.GetLocalNonAIPlayers()[0].GlobalID;
             var root = controller.Root.transform;
+            int local = Focus(root, gifts ? "CameraParent8Player" : "CameraParent", Vector3.right * BankOffset,
+                gifts ? "8PlayerMap/Floor" : "8PlayerMap/Lighting");
             var points = new Transform[count];
             for (int lane = 0; lane < count; lane++)
                 points[PlayerAtLane(lane, local)] = lane < 8 ? original[lane] : Duplicate(original[lane - 8]);
             controller.SpawnPoints = points;
 
-            // Don't let the off-screen lanes pull the native camera to the right.
-            root.Find(gifts ? "CameraParent8Player" : "CameraParent").GetComponent<CameraFollow>().enabled = false;
             if (gifts) Conveyors(root.Find("8PlayerMap"), count, local);
             else Targets((SwiftShootersController)controller, count, local);
             return true;
@@ -45,6 +68,8 @@ namespace GameJam.MorePlayers
 
         private static void Conveyors(Transform map, int count, int local)
         {
+            var decor = map.Find("Decor");
+            if (Plugin.FriendsMatch && decor != null) Duplicate(decor);
             var belts = map.Find("ConveyorBelts");
             var index = AccessTools.Field(typeof(ObjectSpawnPoint), "m_spawnIndex");
             for (int lane = 0; lane < 8; lane++)
@@ -69,13 +94,24 @@ namespace GameJam.MorePlayers
         private static void KeepAim(object ___m_anim, SwiftShooterTargetSpawner ___m_spawner)
         {
             if (!MinigameEntry.Playing || ___m_spawner == null ||
-                ___m_spawner.transform.position.x < BankOffset * .5f) return;
+                (!Plugin.FriendsMatch && ___m_spawner.transform.position.x < BankOffset * .5f)) return;
             var mode = AccessTools.Property(___m_anim.GetType(), "cullingMode");
             mode.SetValue(___m_anim, System.Enum.Parse(mode.PropertyType, "AlwaysAnimate"), null);
         }
 
         private static void Targets(SwiftShootersController controller, int count, int local)
         {
+            // The shooting gallery includes colliders. Keep both banks identical
+            // across peers without duplicating its global light and cloud scripts.
+            var map = controller.Root.transform.Find("8PlayerMap");
+            if (Plugin.FriendsMatch && map != null)
+            {
+                for (int i = map.childCount - 1; i >= 0; --i)
+                {
+                    var child = map.GetChild(i);
+                    if (child.name != "Lighting") Duplicate(child);
+                }
+            }
             var root = controller.Root.transform.Find("TargetSpawners/Root");
             Duplicate(root.Find("MissCollision"));
             var index = AccessTools.Field(typeof(SwiftShooterTargetSpawner), "m_spawnerIndex");

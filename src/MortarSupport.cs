@@ -13,6 +13,18 @@ namespace GameJam.MorePlayers
         internal static int Stride() =>
             MinigameEntry.Playing && GameManager.CurrentMinigameDef.MinigameID == 29 ? Plugin.MatchSize : 8;
 
+        // PatternCycle indexes both the arrows and the lethal cells by slot.
+        // Remote actors can finish registering in a different order.
+        [HarmonyPrefix, HarmonyPatch(typeof(MinigameController), "OnPlayersReady")]
+        private static void OrderPlayers(MinigameController __instance)
+        {
+            if (!Plugin.FriendsMatch || !(__instance is MortarMayhemController)) return;
+            var players = __instance.players;
+            if (players.Count > 8 && players.Count == Stride() &&
+                players.TrueForAll(p => p.GamePlayer.GlobalID == p.OwnerSlot))
+                players.Sort((a, b) => a.OwnerSlot.CompareTo(b.OwnerSlot));
+        }
+
         // Colliders includes the floor, all partitions and the native NavMeshSurface.
         // Its OnEnable registers the baked surface at the duplicate's position.
         internal static bool Expand(MinigameController controller, int count)
@@ -24,8 +36,7 @@ namespace GameJam.MorePlayers
             var area = root.Find("Colliders");
             var offset = Vector3.right * 128f;
             Object.Instantiate(area, area.position + offset, area.rotation, root);
-            root.Find("CameraParent8Player").GetComponent<CameraFollow>().enabled = false;
-            int local = GameManager.GetLocalNonAIPlayers()[0].GlobalID;
+            int local = StationSupport.Focus(root, "CameraParent8Player", offset, "8PlayerMap");
             var points = new Transform[count];
             for (int lane = 0; lane < count; ++lane)
             {

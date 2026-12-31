@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,9 +17,9 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.8.1";
-        // 0.8.1 only changes guest transport and presentation. The lobby wire format is unchanged.
-        internal const string ProtocolVersion = "0.8.0";
+        internal const string Version = "0.9.0";
+        // All peers must support the expanded minigame pool and the same reviewed revisions.
+        internal const string ProtocolVersion = Version;
         internal const int Seats = 16;
         internal static int MatchSize { get; private set; }
         internal static bool SupportsSize(int count) => count >= 9 && count <= Seats;
@@ -254,6 +254,7 @@ namespace GameJam.MorePlayers
                 return false;
             MatchSize = GameManager.PlayerCount;
             FriendsMatch = NetSystem.PlayerCount > 1;
+            if (FriendsMatch) FriendGames.Refresh(true);
             BoardTest = true;
             GameManager.SelectPossibleMinigamesThisGame();
             if (FriendsMatch)
@@ -261,7 +262,7 @@ namespace GameJam.MorePlayers
                 if (GameManager.PossibleMinigameIDs.Count == 0)
                 {
                     CancelBoard();
-                    Notify("请先启用默认规则中的原版小游戏再创建好友房");
+                    Notify("当前没有可用小游戏，请在「游戏规则组」中选择。工坊需全员安装同版。");
                     return false;
                 }
                 lobby.SendRPC("RPCSetPossibleMinigameIDs", NetRPCDelivery.RELIABLE_ORDERED,

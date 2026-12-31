@@ -72,14 +72,12 @@ namespace GameJam.MorePlayers
             }
         }
 
-        // No local seat swaps, user-authored scenes or per-PC workshop dependencies.
-        internal static bool FriendGame(ulong id) =>
-            id == 1 || id == 7 || id == 9 || id == 18 || id == 38 || id == 39;
+        internal static bool Supported(MinigameDefinition def) => SupportedFor(def, Plugin.FriendsMatch);
 
         // Match the installed build by ID and scene, never by a translated or user-supplied title.
-        internal static bool Supported(MinigameDefinition def)
+        internal static bool SupportedFor(MinigameDefinition def, bool friends)
         {
-            if (def == null || (Plugin.FriendsMatch && (def.isWorkshop || !FriendGame(def.MinigameID)))) return false;
+            if (def == null || (friends && !FriendGames.Allowed(def))) return false;
             // Two team arenas only provide four goals.
             if ((def.MinigameID == 8 || def.MinigameID == 13) && GameManager.PlayingTeamMode &&
                 GameManager.GetActiveGameTeamCount() > 4) return false;
@@ -161,8 +159,12 @@ namespace GameJam.MorePlayers
             foreach (var game in GameManager.GetMinigameList())
             {
                 if (!Supported(game) || !game.enabled) continue;
-                if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || !InstalledRevision(game.MinigameID)
-                                              : !game.GetIsActive()) continue;
+                if (Plugin.FriendsMatch)
+                {
+                    if (!NativeLobby.FriendEnabled(game)) continue;
+                }
+                else if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || !InstalledRevision(game.MinigameID)
+                                                   : !game.GetIsActive()) continue;
                 pool.Add(game);
                 GameManager.PossibleMinigameIDs.Add(game.MinigameID);
             }

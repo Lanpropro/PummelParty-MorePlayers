@@ -25,7 +25,7 @@ namespace GameJam.MorePlayers
         }
 
         // The original remote ruleset requests every missing enabled workshop minigame
-        // while joining. This room only plays built-in minigames with friends.
+        // while joining. Only already-installed matching workshop games may be drawn.
         [HarmonyPrefix, HarmonyPatch(typeof(WorkshopModInstaller), "AddTempActiveItem")]
         internal static bool PermitTemporaryDownload(bool priority) =>
             !Plugin.Active || NetSystem.IsServer || !priority;

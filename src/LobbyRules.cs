@@ -69,6 +69,7 @@ namespace GameJam.MorePlayers
             foreach (var option in TurnOptions) GameManager.lobbyOptions[(int)option] = oldOptions[(int)option];
             oldOptions = null;
             LobbyMaps.Reset();
+            FriendGames.Reset();
             initialized = false;
             ResetMode();
             TeamCount = 0;
@@ -116,6 +117,7 @@ namespace GameJam.MorePlayers
         {
             if (!NetSystem.IsServer) SyncGuest(lobby);
             LobbyMaps.Tick(lobby);
+            if (!NetSystem.IsServer) FriendGames.Refresh();
         }
 
         internal static bool GuestReady(Lobby lobby)

@@ -159,7 +159,7 @@ namespace GameJam.MorePlayers
                 active.Invoke(null, new object[] { test });
                 string version = "1.14.1k";
                 SessionHooks.MarkVersion(ref version);
-                Assert(version == (test ? "1.14.1k-GJLobby-0.8.0" : "1.14.1k"), "0.8.0 wire compatibility");
+                Assert(version == (test ? "1.14.1k-GJLobby-0.9.0" : "1.14.1k"), "0.9.0 wire compatibility");
                 Assert(SlotCapacity.Capacity() == (test ? 16 : 8), "Capacity");
                 Assert(LobbyOnly.Allow() != test, "Launch guard");
                 foreach (var action in new[] { MainMenuButtonEventType.StartGame, MainMenuButtonEventType.LoadSave,
@@ -173,7 +173,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 143 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 145 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -184,6 +184,8 @@ namespace GameJam.MorePlayers
                     RosterLock.Targets().Count() == 10 && RosterLock.Targets().All(patches.Contains), "Guest countdown and roster");
                 GuestJoinChecks.Run();
                 LobbyNameChecks.Run();
+                FriendRulesChecks.Run();
+                FriendGameChecks.Run();
                 DuoDamageChecks.Run();
                 DuoTurnChecks.Run();
             MoreTeamsChecks.Run();
@@ -223,6 +225,9 @@ namespace GameJam.MorePlayers
                     var players = slots.Select(i => StationSupport.PlayerAtLane(i, local)).ToArray();
                     Assert(players.Take(8).Contains(local) && players.OrderBy(i => i).SequenceEqual(slots),
                         "All stations assigned once and local player in frame");
+                    Assert(slots.All(i => StationSupport.PlayerAtLane(i, local, true) == i) &&
+                        StationSupport.SecondBank(local, true) == (local >= 8) &&
+                        !StationSupport.SecondBank(local, false), "Consistent network lanes and local camera bank");
                 }
                 var grid = slots.Select(i => BoardStarts.Grid(origin, 3.2f * right, 2.7f * forward, i, n)).ToArray();
                 var cars = TrackSupport.Grid(n, 2.4f * right, (row, rows) => row * 4.6f * forward);
@@ -922,8 +927,6 @@ namespace GameJam.MorePlayers
             BoardSupport.ExpandLoadResults(ref results);
             Assert(results.Length == 16 && results[1] == ModLoadResult.Failed &&
                 results.Skip(8).All(r => r == ModLoadResult.Success), "Load results for peers 9-16");
-            Assert(MinigameEntry.FriendGame(7) && !MinigameEntry.FriendGame(29) &&
-                !MinigameEntry.FriendGame(2935876160UL), "Network pool");
             var inputType = AccessTools.Method(typeof(BoardUI), nameof(BoardUI.InputType));
             Assert(inputType.Invoke(null, new object[] { null }).ToString() == "Mouse", "Direction choice before device input");
             foreach (var method in LobbyOnly.Targets())

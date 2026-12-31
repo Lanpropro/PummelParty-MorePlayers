@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using Steamworks;
@@ -23,27 +24,82 @@ namespace GameJam.MorePlayers
         private static bool? friends;
         private static float nextLimitCheck;
         internal static bool EditingRules { get; private set; }
+        private static bool editingFriendGames;
+        private static readonly Dictionary<ulong, bool> friendGames = new Dictionary<ulong, bool>();
 
-        // The native ruleset is sent once during the connection handshake.
         private static bool CanEditRules => NetSystem.IsServer && !Plugin.HostPending &&
-            !Plugin.BoardTest && !Plugin.Closing && NetSystem.PlayerCount == 1 && GameManager.CurrentLobby != 0 &&
-            SteamMatchmaking.GetNumLobbyMembers((CSteamID)GameManager.CurrentLobby) == 1;
+            !Plugin.BoardTest && !Plugin.Closing && GameManager.CurrentLobby != 0;
 
         internal static bool OpenRules()
         {
-            if (EditingRules || !CanEditRules ||
+            if (EditingRules || !CanEditRules || ui == null || ui.gameStartCountdownWnd.Visible ||
                 !SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, false)) return false;
+            // Full rules are sent on connect. Only the minigame IDs are resent at launch.
+            editingFriendGames = NetSystem.PlayerCount != 1 ||
+                SteamMatchmaking.GetNumLobbyMembers((CSteamID)GameManager.CurrentLobby) != 1;
+            if (!editingFriendGames) friendGames.Clear();
+            else FriendGames.Refresh(true);
             EditingRules = true;
             return true;
         }
+
+        internal static bool FriendEnabled(MinigameDefinition game) =>
+            friendGames.TryGetValue(game.MinigameID, out bool enabled) ? enabled : game.GetIsActive();
+
+        [HarmonyPrefix, HarmonyPatch(typeof(RulesetUIWindow), "Reset")]
+        private static bool OpenFriendGames(RulesetUIWindow __instance)
+        {
+            if (!editingFriendGames) return true;
+            ShowFriendGames(__instance, true);
+            return false;
+        }
+
+        private static void ShowFriendGames(RulesetUIWindow window, bool animate)
+        {
+            var entries = new List<RulesetElementDefinition>();
+            int workshop = 0;
+            var options = new[] { "<color=#a2d66d>启用</color>", "<color=#d17564>禁用</color>" };
+            foreach (var game in GameManager.GetMinigameList())
+            {
+                if (!MinigameEntry.SupportedFor(game, true) || !game.enabled) continue;
+                if (game.IsWorkshopNotInternal) workshop++;
+                var style = RulesetUIStyles.Minigame.Clone();
+                style.elementIcon = game.Screenshot;
+                string name = game.IsWorkshopNotInternal ? "工坊 · " + game.GetName() : game.GetName();
+                entries.Add(new RulesetListElement(name, FriendEnabled(game) ? 0 : 1,
+                    options, game.MinigameID, SetFriendGame, style));
+            }
+            void SetAll(object value)
+            {
+                if (!editingFriendGames) return;
+                foreach (RulesetListElement entry in entries) friendGames[(ulong)entry.obj] = (bool)value;
+                ShowFriendGames(window, false);
+            }
+            var buttons = new List<RulesetElementDefinition>
+            {
+                new RulesetButtonElement("返回", _ => ui.DoButtonEvent(MainMenuButtonEventType.ExitGameRulesets),
+                    null, RulesetUIStyles.BackStyle, true, InputActions.UICancel),
+                new RulesetButtonElement("全部启用", SetAll, true, RulesetUIStyles.EnableAllMinigames),
+                new RulesetButtonElement("全部禁用", SetAll, false, RulesetUIStyles.DisableAllMinigames)
+            };
+            window.SetMinigameWindow($"本房可选 · 原版 {entries.Count - workshop} · 共同工坊 {workshop}", entries, buttons, animate);
+        }
+
+        internal static void SetFriendGame(int index, object id)
+        {
+            if (editingFriendGames) friendGames[(ulong)id] = index == 0;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(typeof(GameRulesetManager), "Save")]
+        private static bool SaveRules() => !editingFriendGames;
 
         [HarmonyPostfix, HarmonyPatch(typeof(UIController), "DoButtonEvent")]
         private static void CloseRules(MainMenuButtonEventType buttonEvent)
         {
             if (!EditingRules || buttonEvent != MainMenuButtonEventType.ExitGameRulesets) return;
-            EditingRules = false;
+            EditingRules = editingFriendGames = false;
             if (!SteamMatchmaking.SetLobbyJoinable((CSteamID)GameManager.CurrentLobby, true))
-                Plugin.Notify("规则已保存，Steam 未能恢复加入，请重新建房");
+                Plugin.Notify("Steam 未能恢复加入，请重新建房");
             GameManager.LobbyController.UpdateAddAIButton();
         }
 
@@ -109,6 +165,7 @@ namespace GameJam.MorePlayers
             {
                 friends = multiplayer;
                 if (multiplayer) LobbyRules.ResetMode();
+                else friendGames.Clear();
                 var mode = ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.GameMode];
                 mode.SetInteractable(!multiplayer);
                 ShowMode(mode);
@@ -236,7 +293,11 @@ namespace GameJam.MorePlayers
 
         internal static void Restore()
         {
-            if (!Plugin.BoardTest) LobbyRules.Restore();
+            if (!Plugin.BoardTest)
+            {
+                LobbyRules.Restore();
+                friendGames.Clear();
+            }
             LobbyLayout.Restore(ui);
             if (ui != null)
             {
@@ -246,7 +307,7 @@ namespace GameJam.MorePlayers
             loadSave = null;
             friends = null;
             nextLimitCheck = 0;
-            EditingRules = false;
+            EditingRules = editingFriendGames = false;
         }
     }
 }

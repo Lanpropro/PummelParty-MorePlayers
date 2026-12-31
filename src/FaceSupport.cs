@@ -17,11 +17,10 @@ namespace GameJam.MorePlayers
             var offset = Vector3.right * 48f;
             var walls = root.Find("Colliders");
             Object.Instantiate(walls, walls.position + offset, walls.rotation, root);
-            root.Find("CameraParent").GetComponent<CameraFollow>().enabled = false;
+            int local = StationSupport.Focus(root, "CameraParent", offset, "Example", "Scene");
 
             // The native controller and player both look up PlayArea{slot + 1}
             // for the spawn, nine movable pieces, and finished image.
-            int local = GameManager.GetLocalNonAIPlayers()[0].GlobalID;
             for (int lane = 0; lane + 8 < count; lane++)
             {
                 var first = areas.Find("PlayArea" + (lane + 1));

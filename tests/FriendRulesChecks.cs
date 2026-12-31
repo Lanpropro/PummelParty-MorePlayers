@@ -1,0 +1,116 @@
+using System;
+using System.Runtime.Serialization;
+using HarmonyLib;
+using System.Collections.Generic;
+using ZP.Net;
+
+namespace GameJam.MorePlayers
+{
+    internal static class FriendRulesChecks
+    {
+        private static void Check(bool result, string message)
+        {
+            if (!result) throw new Exception(message);
+        }
+
+        // Exercise the real game's draw and the exact ID list sent to clients, with an empty saved preset.
+        private static void CheckDraw(MinigameDefinition game, MinigameDefinition mod)
+        {
+            var available = (HashSet<ulong>)AccessTools.Field(typeof(FriendGames), "available").GetValue(null);
+            var queued = new List<MinigameDefinition>();
+            var restore = new Stack<Action>();
+            void Set(Type type, string name, object value)
+            {
+                var field = AccessTools.Field(type, name);
+                var previous = field.GetValue(null);
+                restore.Push(() => field.SetValue(null, previous));
+                field.SetValue(null, value);
+            }
+            try
+            {
+                game.sceneName = "CannonCircle_Scene";
+                game.enabled = mod.enabled = true;
+                var pointer = AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr");
+                pointer.SetValue(game, new IntPtr(1));
+                pointer.SetValue(mod, new IntPtr(2));
+                Set(typeof(NetSystem), "status", NetSystemStatus.Hosting);
+                Set(typeof(Plugin), "<BoardTest>k__BackingField", true);
+                Set(typeof(Plugin), "<FriendsMatch>k__BackingField", true);
+                Set(typeof(Plugin), "<MatchSize>k__BackingField", 11);
+                Set(typeof(GameManager), "partyGameMode", PartyGameMode.BoardGame);
+                Set(typeof(GameManager), "m_players", new List<GamePlayer>(new GamePlayer[11]));
+                Set(typeof(GameManager), "minigame_list", new List<MinigameDefinition> { game, mod });
+                Set(typeof(GameManager), "m_possibleMinigamesThisGameMasterList", new List<MinigameDefinition>());
+                Set(typeof(GameManager), "m_possibleMinigamesThisGame", queued);
+                Set(typeof(GameManager), "m_possibleMinigameIDs", new List<ulong>());
+                Set(typeof(GameManager), "HasPossibleMinigamesChanged", false);
+                GameManager.SelectPossibleMinigamesThisGame();
+                Check(queued.Count == 0 && GameManager.PossibleMinigameIDs.Count == 0, "Missing guest content excluded");
+                available.Add(mod.MinigameID);
+                GameManager.SelectPossibleMinigamesThisGame();
+                Check(queued.Count == 1 && ReferenceEquals(queued[0], mod) &&
+                    GameManager.PossibleMinigameIDs.Count == 1 && GameManager.PossibleMinigameIDs[0] == mod.MinigameID,
+                    "Room selection must drive both draw and preload");
+                NativeLobby.SetFriendGame(0, game.MinigameID);
+                GameManager.SelectPossibleMinigamesThisGame();
+                Check(queued.Count == 2 && GameManager.PossibleMinigameIDs.Count == 2, "Both sources enabled");
+                FriendGames.Reset();
+                GameManager.SelectPossibleMinigamesThisGame();
+                Check(queued.Count == 1 && ReferenceEquals(queued[0], game) &&
+                    GameManager.PossibleMinigameIDs[0] == game.MinigameID, "Late change removes missing workshop game");
+                NativeLobby.SetFriendGame(1, game.MinigameID);
+            }
+            finally
+            {
+                FriendGames.Reset();
+                while (restore.Count != 0) restore.Pop()();
+            }
+        }
+
+        internal static void Run()
+        {
+            var manager = (GameRulesetManager)FormatterServices.GetUninitializedObject(typeof(GameRulesetManager));
+            var rules = (GameRuleset)FormatterServices.GetUninitializedObject(typeof(GameRuleset));
+            var group = new RulesetGroupMinigames(true);
+            AccessTools.Field(typeof(GameRuleset), "m_minigames").SetValue(rules, group);
+            AccessTools.Field(typeof(GameRulesetManager), "m_activeRuleset").SetValue(manager, rules);
+            var managerField = AccessTools.Field(typeof(GameManager), "m_rulesetManager");
+            var previous = managerField.GetValue(null);
+            var editing = AccessTools.Field(typeof(NativeLobby), "editingFriendGames");
+            var save = AccessTools.Method(typeof(NativeLobby), "SaveRules");
+            var game = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
+            GC.SuppressFinalize(game);
+            game.minigameID = 1;
+            var mod = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
+            GC.SuppressFinalize(mod);
+            mod.isWorkshop = true;
+            mod.publishedFileId = 2935876160UL;
+            var enabled = group.GetEnabledMinigames();
+            enabled[game.MinigameID] = enabled[mod.MinigameID] = false;
+            try
+            {
+                managerField.SetValue(null, manager);
+                Check(!NativeLobby.FriendEnabled(game) && !NativeLobby.FriendEnabled(mod), "Respect empty preset");
+                editing.SetValue(null, true);
+                Check(!(bool)save.Invoke(null, null), "No disk save in friend editor");
+                NativeLobby.SetFriendGame(0, game.MinigameID);
+                NativeLobby.SetFriendGame(0, mod.MinigameID);
+                Check(NativeLobby.FriendEnabled(game) && NativeLobby.FriendEnabled(mod), "Enable both sources");
+                NativeLobby.SetFriendGame(1, game.MinigameID);
+                CheckDraw(game, mod);
+                editing.SetValue(null, false);
+                NativeLobby.SetFriendGame(0, game.MinigameID);
+                Check(!NativeLobby.FriendEnabled(game) && NativeLobby.FriendEnabled(mod), "Keep only chosen game");
+                Check(!game.GetIsActive() && !mod.GetIsActive() && !manager.RulesetDataChanged, "Preset unchanged");
+                NativeLobby.Restore();
+                Check((bool)save.Invoke(null, null) && !NativeLobby.FriendEnabled(mod), "No overrides across rooms");
+            }
+            finally
+            {
+                editing.SetValue(null, false);
+                managerField.SetValue(null, previous);
+            }
+            System.Console.WriteLine("PASS 11-seat friend selection, empty preset, native draw, preload IDs, changed availability and reset");
+        }
+    }
+}
