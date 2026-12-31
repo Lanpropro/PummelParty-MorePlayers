@@ -6,7 +6,7 @@ using ZP.Net;
 
 namespace GameJam.MorePlayers
 {
-    // Only advertise reviewed games loaded by this build, never the full subscription list.
+    // Exchange only installed, loaded workshop minigames with members of this room.
     internal static class FriendGames
     {
         private const string Key = "GJMinigames";
@@ -24,25 +24,58 @@ namespace GameJam.MorePlayers
         internal static bool Allowed(MinigameDefinition game) =>
             !game.IsWorkshopNotInternal || available.Contains(game.MinigameID);
 
-        internal static string Token(ulong id) => $"{id}/{MinigameEntry.WorkshopVersion(id)}";
+        // Split large libraries. Each fragment carries the same snapshot tag so a partial
+        // Steam update cannot accidentally confirm an item from a previous report.
+        private const int PageSize = 900;
+        internal static void Publish(string report, System.Action<string, string> write)
+        {
+            string tag = System.Guid.NewGuid().ToString("N");
+            int count = (report.Length + PageSize - 1) / PageSize;
+            for (int i = 0; i < count; ++i)
+            {
+                int start = i * PageSize;
+                write(Key + i, tag + report.Substring(start, System.Math.Min(PageSize, report.Length - start)));
+            }
+            write(Key, tag + "/" + report.Length);
+        }
 
-        internal static void Intersect(HashSet<ulong> games, string report)
+        internal static string Read(System.Func<string, string> read)
+        {
+            string header = read(Key);
+            if (string.IsNullOrEmpty(header) || header.Length < 34 || header[32] != '/' ||
+                !int.TryParse(header.Substring(33), out int length) || length < 1 || length > 512 * PageSize) return null;
+            int count = (length + PageSize - 1) / PageSize;
+            string tag = header.Substring(0, 32);
+            var report = new System.Text.StringBuilder();
+            for (int i = 0; i < count; ++i)
+            {
+                string part = read(Key + i);
+                if (string.IsNullOrEmpty(part) || !part.StartsWith(tag, System.StringComparison.Ordinal) ||
+                    part.Length != 32 + System.Math.Min(PageSize, length - i * PageSize)) return null;
+                report.Append(part.Substring(32));
+            }
+            return report.ToString();
+        }
+
+        internal static void Intersect(HashSet<ulong> games, Dictionary<ulong, uint> local, string report)
         {
             if (string.IsNullOrEmpty(report)) games.Clear();
             else
             {
                 var verified = new HashSet<string>(report.Split(new[] { ',' }));
-                games.RemoveWhere(id => MinigameEntry.WorkshopVersion(id) == 0 || !verified.Contains(Token(id)));
+                games.RemoveWhere(id => !local.TryGetValue(id, out uint stamp) || stamp == 0 ||
+                    !verified.Contains($"{id}/{stamp}"));
             }
         }
 
-        private static bool Installed(ulong id)
+        internal static uint Revision(ulong id)
         {
-            uint expected = MinigameEntry.WorkshopVersion(id);
-            if (expected == 0 || !LobbyMaps.Installed((EItemState)SteamUGC.GetItemState(new PublishedFileId_t(id))) ||
-                !MinigameEntry.InstalledRevision(id)) return false;
+            var file = new PublishedFileId_t(id);
+            if (!LobbyMaps.Installed((EItemState)SteamUGC.GetItemState(file)) ||
+                !SteamUGC.GetItemInstallInfo(file, out _, out _, 512u, out uint stamp) || stamp == 0) return 0;
             var item = WorkshopModInstaller.Instance.GetItemById(id);
-            return item != null && item.installed && item.details.m_rtimeUpdated == expected;
+            return item != null && item.installed &&
+                (item.details.m_rtimeUpdated == 0 || item.details.m_rtimeUpdated == stamp) ? stamp : 0;
         }
 
         // Freeze the verified set at countdown. Steam leaves the lobby during board load.
@@ -53,16 +86,22 @@ namespace GameJam.MorePlayers
             nextScan = Time.realtimeSinceStartup + 1f;
             var room = (CSteamID)GameManager.CurrentLobby;
             available.Clear();
+            var local = new Dictionary<ulong, uint>();
             foreach (var game in GameManager.GetMinigameList())
-                if (game != null && game.enabled && game.IsWorkshopNotInternal && Installed(game.MinigameID))
-                    available.Add(game.MinigameID);
+            {
+                if (game == null || !game.enabled || !game.IsWorkshopNotInternal) continue;
+                uint stamp = Revision(game.MinigameID);
+                if (stamp == 0) continue;
+                local[game.MinigameID] = stamp;
+                available.Add(game.MinigameID);
+            }
 
             if (!NetSystem.IsServer)
             {
-                string report = string.Join(",", available.Select(Token));
+                string report = string.Join(",", available.OrderBy(id => id).Select(id => $"{id}/{local[id]}"));
                 if (published != report)
                 {
-                    SteamMatchmaking.SetLobbyMemberData(room, Key, report.Length == 0 ? "-" : report);
+                    Publish(report, (key, value) => SteamMatchmaking.SetLobbyMemberData(room, key, value));
                     published = report;
                 }
                 return;
@@ -74,7 +113,7 @@ namespace GameJam.MorePlayers
             for (int i = 0; i < count && available.Count > 0; ++i)
             {
                 var member = SteamMatchmaking.GetLobbyMemberByIndex(room, i);
-                if (member != self) Intersect(available, SteamMatchmaking.GetLobbyMemberData(room, member, Key));
+                if (member != self) Intersect(available, local, Read(key => SteamMatchmaking.GetLobbyMemberData(room, member, key)));
             }
         }
     }

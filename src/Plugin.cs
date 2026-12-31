@@ -7,7 +7,7 @@ using Rewired;
 using UnityEngine;
 using ZP.Net;
 
-[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.10.0.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MorePlayers.Tests")]
 
 namespace GameJam.MorePlayers
@@ -17,8 +17,8 @@ namespace GameJam.MorePlayers
     public sealed class Plugin : BaseUnityPlugin
     {
         internal const string Id = "gamejam.pummelparty.moreplayers";
-        internal const string Version = "0.9.0";
-        // All peers must support the expanded minigame pool and the same reviewed revisions.
+        internal const string Version = "0.10.0";
+        // All peers must understand the same lobby settings and workshop reports.
         internal const string ProtocolVersion = Version;
         internal const int Seats = 16;
         internal static int MatchSize { get; private set; }

@@ -13,31 +13,14 @@ namespace GameJam.MorePlayers
         internal static bool CanUse(ModPlayerSpawn spawn) =>
             (int)spawn.AllowedPlayers == 0xff && (spawn.PlayerCountMask & ModPlayerCountMask.Eight) != 0;
 
-        internal static bool CanStart(List<ModPlayerSpawn> spawns, int count)
+        // Only these exact revisions have known geometry. Other versions use the generic placement.
+        internal static bool SpecialPoints(ulong id, uint revision, List<ModPlayerSpawn> spawns)
         {
-            if (!Plugin.SupportsSize(count)) return false;
-            int individual = 0;
-            bool shared = false;
-            foreach (var spawn in spawns)
-            {
-                if (!spawn.HasSpawnUsage(ModSpawnUsageType.InitialSpawn) ||
-                    (spawn.PlayerCountMask & ModPlayerCountMask.Eight) == 0) continue;
-                if (!CanUse(spawn)) return false;
-                if (!spawn.SharedSpawn) ++individual;
-                else if (spawn.SpawnShape == ModPlayerSpawnShape.Line || spawn.SpawnShape == ModPlayerSpawnShape.Circle)
-                    shared = true;
-                else return false;
-            }
-            return shared || individual >= count;
-        }
-
-        // Only reviewed external revisions enter the pool. Keep mixed
-        // and shared starts out. The three fixed layouts never respawn during a round.
-        internal static bool ExtraPoints(MinigameDefinition def, List<ModPlayerSpawn> spawns)
-        {
-            if (ReferenceEquals(def, null) || !def.IsWorkshopNotInternal ||
-                MinigameEntry.WorkshopVersion(def.MinigameID) == 0 || spawns.Count < 8) return false;
-            bool fixedSeats = TwoRows(def.MinigameID);
+            if (spawns.Count != 8) return false;
+            bool fixedSeats = (id == 2900244750UL && revision == 1670772033) ||
+                (id == 2907386216UL && revision == 1682121035) ||
+                (id == 2900060318UL && revision == 1679938336);
+            if (!fixedSeats && !(id == 2903345451UL && revision == 1671896099)) return false;
             int seats = 0;
             foreach (var point in spawns)
             {
@@ -47,10 +30,8 @@ namespace GameJam.MorePlayers
                 if (fixedSeats ? !point.AllowsSingularPlayer() : !CanUse(point)) return false;
                 seats |= (int)point.AllowedPlayers;
             }
-            return seats == 255 && (!fixedSeats || spawns.Count == 8);
+            return seats == 255;
         }
-
-        private static bool TwoRows(ulong id) => id == 2900244750UL || id == 2907386216UL || id == 2900060318UL;
 
         // All three maps use IDs 0-3 and 4-7 on two six-unit starting lines.
         // Stay between their endpoints, including when the whole floor moves.
@@ -115,26 +96,39 @@ namespace GameJam.MorePlayers
             targets.CopyTo(positions, 0);
         }
 
-        // Keep the original starts. For each unplaced player try an adjacent
-        // position on the same floor, with room relative to all previous seats.
-        internal static void Nearby(int assigned, Vector3[] positions, Quaternion[] rotations, Func<Vector3, Vector3, bool> canLand)
+        // The native loop leaves unassigned rotations at (0,0,0,0). Position alone
+        // cannot distinguish an empty slot from an authored start at the origin.
+        private static bool Assigned(Quaternion rotation) => !rotation.Equals(default(Quaternion));
+
+        internal static void Nearby(Vector3[] positions, Quaternion[] rotations, bool dedicated,
+            Func<Vector3, Vector3, bool> canLand)
         {
-            var directions = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
-            for (int i = assigned; i < positions.Length; ++i)
+            var directions = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back,
+                Vector3.right + Vector3.forward, Vector3.right + Vector3.back,
+                Vector3.left + Vector3.forward, Vector3.left + Vector3.back };
+            for (int i = 0; i < positions.Length; ++i)
             {
-                int anchor = i - assigned;
+                bool assigned = Assigned(rotations[i]);
+                if (assigned && (i < 8 || Array.IndexOf(positions, positions[i], 0, i) < 0)) continue;
+                int anchor = assigned ? i : i % 8;
+                if (!Assigned(rotations[anchor])) anchor = Array.FindIndex(rotations, Assigned);
+                if (anchor < 0) return;
                 positions[i] = positions[anchor];
                 rotations[i] = rotations[anchor];
                 bool placed = false;
-                for (int k = 0; k < assigned && !placed; ++k)
+                // A restricted start can be tied to a particular lane. Stay with the paired seat.
+                int attempts = dedicated || assigned ? 1 : 8;
+                for (int k = 0; k < attempts && !placed; ++k)
                 {
-                    int j = (anchor + k) % assigned;
+                    int j = k == 0 ? anchor : (anchor + k) % 8;
+                    if (!Assigned(rotations[j])) continue;
                     foreach (var direction in directions)
                     {
                         var candidate = positions[j] + rotations[j] * direction;
                         bool open = true;
-                        for (int p = 0; p < i; ++p)
-                            if ((positions[p] - candidate).sqrMagnitude < .81f) { open = false; break; }
+                        for (int p = 0; p < positions.Length; ++p)
+                            if (p != i && Assigned(rotations[p]) && (positions[p] - candidate).sqrMagnitude < .81f)
+                            { open = false; break; }
                         if (!open || !canLand(positions[j], candidate)) continue;
                         positions[i] = candidate;
                         rotations[i] = rotations[j];
@@ -169,12 +163,9 @@ namespace GameJam.MorePlayers
         // Only the mask lookup uses the eight-player layout. DetermineInitialSpawnPoints
         // still spaces the real number of players and consumes each individual point once.
         [HarmonyPrefix, HarmonyPatch(typeof(ModPlayerSpawn), "FilterSpawnsForPlayerCount")]
-        private static void Initial(ref int totalPlayers, List<ModPlayerSpawn> spawns)
+        private static void Initial(ref int totalPlayers)
         {
-            if (totalPlayers == Plugin.MatchSize && MinigameEntry.IsEditorTest &&
-                (CanStart(spawns, totalPlayers) || KnownPoints(GameManager.CurrentMinigameDef, spawns) ||
-                 ExtraPoints(GameManager.CurrentMinigameDef, spawns)))
-                totalPlayers = 8;
+            if (totalPlayers == Plugin.MatchSize && MinigameEntry.IsEditorTest) totalPlayers = 8;
         }
 
         // The native caller already separates initial and respawn lists. Keep its
@@ -184,6 +175,7 @@ namespace GameJam.MorePlayers
         {
             if (index < 8 || index >= Plugin.MatchSize || !MinigameEntry.IsEditorTest) return true;
             __result = spawns.FindAll(CanUse);
+            if (__result.Count == 0) __result = spawns.FindAll(point => point.AllowsPlayerIndex(index % 8));
             return false;
         }
 
@@ -191,18 +183,23 @@ namespace GameJam.MorePlayers
         private static void SpreadStarts(int totalPlayers, Vector3[] positions, Quaternion[] rotations, List<ModPlayerSpawn> spawns)
         {
             if (totalPlayers != Plugin.MatchSize || !MinigameEntry.IsEditorTest) return;
-            if (spawns.Count == 1 && GameManager.CurrentMinigameDef.MinigameID == 2900987834UL &&
+            var def = GameManager.CurrentMinigameDef;
+            ulong id = def.MinigameID;
+            if (spawns.Count == 1 && id == 2900987834UL && FriendGames.Revision(id) == 1671411841 &&
                 spawns[0].SpawnShape == ModPlayerSpawnShape.Circle && spawns[0].SpawnDistribution == ModSpawnDistribution.Step)
                 WidenCircle(positions, ClearBody);
             else if (spawns.Count == 1)
                 Stagger(spawns[0], positions, rotations[0] * Vector3.forward, HasRoom);
-            else if (totalPlayers > spawns.Count && ExtraPoints(GameManager.CurrentMinigameDef, spawns))
+            if (def.IsWorkshopNotInternal)
             {
-                if (TwoRows(GameManager.CurrentMinigameDef.MinigameID)) SpreadRows(positions, rotations);
-                else if (GameManager.CurrentMinigameDef.MinigameID == 2903345451UL) Ledge(positions, rotations);
-                else Nearby(spawns.Count, positions, rotations, SameFloor);
+                if (spawns.Count == 8 && SpecialPoints(id, FriendGames.Revision(id), spawns))
+                {
+                    if (id == 2903345451UL) Ledge(positions, rotations);
+                    else SpreadRows(positions, rotations);
+                }
+                else Nearby(positions, rotations, spawns.Exists(p => (int)p.AllowedPlayers != 255), SameFloor);
             }
-            else if (totalPlayers > spawns.Count && KnownPoints(GameManager.CurrentMinigameDef, spawns))
+            else if (totalPlayers > spawns.Count && KnownPoints(def, spawns))
                 FillStarts(spawns.Count, positions, rotations,
                     spawns.Count == 11 ? ModAINavigation.Nodes.ConvertAll(node => node.transform.position) : null, HasRoom);
         }

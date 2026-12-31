@@ -12,46 +12,6 @@ namespace GameJam.MorePlayers
     [HarmonyPatch]
     internal static class MinigameEntry
     {
-        // Published file IDs survive edits. Retest newer Steam revisions before drawing them.
-        internal static uint WorkshopVersion(ulong id)
-        {
-            switch (id)
-            {
-                case 2935876160UL: return 1781352141; // Do Not Stop!
-                case 2930378310UL: return 1707414140; // Jump! Jump! Jump!
-                case 2899060772UL: return 1682326257; // Key Fields
-                case 2919645427UL: return 1707310569; // Laser Arena
-                case 2905298708UL: return 1672413610; // Rising Lava - Factory
-                case 3220815318UL: return 1712988101; // Foggy Fall HARD Mode
-                case 2901260873UL: return 1671366868; // Mine Runner
-                case 2899218509UL: return 1670532144; // Spooky Standoff
-                case 2899186846UL: return 1671030332; // Pummel Punch but better
-                case 2899049938UL: return 1672963372; // Pummel Punch IN SPACE
-                case 3119454304UL: return 1703188705; // House hunting
-                case 2904196647UL: return 1671685440; // Ice Age Show Down
-                case 2904627164UL: return 1674166347; // Forge King
-                case 2900922608UL: return 1670879973; // Platform parkour
-                case 2899263118UL: return 1670541200; // Graffiti Leapers
-                case 2903345451UL: return 1671896099; // Plinko Party
-                case 2900987834UL: return 1671411841; // Cube Rodeo
-                case 2900244750UL: return 1670772033; // Castle Run
-                case 2907386216UL: return 1682121035; // Stairway to hell
-                case 2900060318UL: return 1679938336; // Booksquish
-                default: return 0;
-            }
-        }
-
-        internal static bool InstalledRevision(ulong id)
-        {
-            var file = new Steamworks.PublishedFileId_t(id);
-            var state = (Steamworks.EItemState)Steamworks.SteamUGC.GetItemState(file);
-            const Steamworks.EItemState busy = Steamworks.EItemState.k_EItemStateNeedsUpdate |
-                Steamworks.EItemState.k_EItemStateDownloadPending | Steamworks.EItemState.k_EItemStateDownloading;
-            if ((state & busy) != 0 || (state & Steamworks.EItemState.k_EItemStateInstalled) == 0) return false;
-            return Steamworks.SteamUGC.GetItemInstallInfo(file, out _, out _, 512u, out uint updated) &&
-                updated != 0 && updated == WorkshopVersion(id);
-        }
-
         private static bool IsTest
         {
             get
@@ -81,7 +41,7 @@ namespace GameJam.MorePlayers
             // Two team arenas only provide four goals.
             if ((def.MinigameID == 8 || def.MinigameID == 13) && GameManager.PlayingTeamMode &&
                 GameManager.GetActiveGameTeamCount() > 4) return false;
-            if (def.IsWorkshopNotInternal) return WorkshopVersion(def.MinigameID) != 0;
+            if (def.IsWorkshopNotInternal) return def.MinigameID > 1024;
             if (def.isWorkshop)
                 return def.isInternalMod &&
                     ((def.MinigameID == 515 && def.minigameNameToken == "PummelPunchMinigameName") ||
@@ -156,6 +116,7 @@ namespace GameJam.MorePlayers
             var pool = ___m_possibleMinigamesThisGameMasterList;
             pool.Clear();
             GameManager.PossibleMinigameIDs.Clear();
+            var ids = new HashSet<ulong>();
             foreach (var game in GameManager.GetMinigameList())
             {
                 if (!Supported(game) || !game.enabled) continue;
@@ -163,8 +124,9 @@ namespace GameJam.MorePlayers
                 {
                     if (!NativeLobby.FriendEnabled(game)) continue;
                 }
-                else if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || !InstalledRevision(game.MinigameID)
+                else if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || FriendGames.Revision(game.MinigameID) == 0
                                                    : !game.GetIsActive()) continue;
+                if (!ids.Add(game.MinigameID)) continue;
                 pool.Add(game);
                 GameManager.PossibleMinigameIDs.Add(game.MinigameID);
             }

@@ -159,7 +159,7 @@ namespace GameJam.MorePlayers
                 active.Invoke(null, new object[] { test });
                 string version = "1.14.1k";
                 SessionHooks.MarkVersion(ref version);
-                Assert(version == (test ? "1.14.1k-GJLobby-0.9.0" : "1.14.1k"), "0.9.0 wire compatibility");
+                Assert(version == (test ? "1.14.1k-GJLobby-0.10.0" : "1.14.1k"), "0.10.0 wire compatibility");
                 Assert(SlotCapacity.Capacity() == (test ? 16 : 8), "Capacity");
                 Assert(LobbyOnly.Allow() != test, "Launch guard");
                 foreach (var action in new[] { MainMenuButtonEventType.StartGame, MainMenuButtonEventType.LoadSave,
@@ -254,11 +254,7 @@ namespace GameJam.MorePlayers
                 Assert(centers.Distinct().Count() == members && centers.All(x => Math.Abs(x) < 9f) &&
                     Math.Abs(centers.Sum()) < .001f, "Shared goal defenders");
             }
-            Assert(MinigameEntry.WorkshopVersion(0) == 0 && MinigameEntry.WorkshopVersion(515) == 0 &&
-                MinigameEntry.WorkshopVersion(2900065504UL) == 0 && MinigameEntry.WorkshopVersion(2901164177UL) == 0 &&
-                MinigameEntry.WorkshopVersion(2901096765UL) == 0 && MinigameEntry.WorkshopVersion(2901522748UL) == 0 &&
-                MinigameEntry.WorkshopVersion(2935876160UL) == 1781352141u, "Known external versions only");
-            System.Console.WriteLine("PASS 9-16 player lanes, platforms, grids, team defenders and Workshop gate");
+            System.Console.WriteLine("PASS 9-16 player lanes, platforms, grids and team defenders");
         }
 
         static void TestModSpawns()
@@ -320,37 +316,55 @@ namespace GameJam.MorePlayers
                 }
             }
 
-            var workshop = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
-            workshop.isWorkshop = true;
-            workshop.publishedFileId = 2899049938UL;
-            var pool = Enumerable.Range(0, 11).Select(_ => Point(false)).ToList();
-            Assert(ModSpawns.ExtraPoints(workshop, pool), "Workshop open points");
+            var pool = Enumerable.Range(0, 8).Select(_ => Point(false)).ToList();
+            Assert(ModSpawns.SpecialPoints(2903345451UL, 1671896099, pool) &&
+                !ModSpawns.SpecialPoints(2903345451UL, 1671896100, pool), "Reviewed ledge revision only");
             pool[0].AllowedPlayers = (ModAllowPlayerMask)1;
-            Assert(!ModSpawns.ExtraPoints(workshop, pool), "Block mixed points");
-            workshop.publishedFileId = 2900244750UL;
+            Assert(!ModSpawns.SpecialPoints(2903345451UL, 1671896099, pool), "Mixed points use generic placement");
             pool = Enumerable.Range(0, 8).Select(i =>
             {
                 var p = Point(false);
                 p.AllowedPlayers = (ModAllowPlayerMask)(1 << i);
                 return p;
             }).ToList();
-            Assert(ModSpawns.ExtraPoints(workshop, pool), "Reviewed fixed slots");
+            Assert(ModSpawns.SpecialPoints(2900244750UL, 1670772033, pool) &&
+                !ModSpawns.SpecialPoints(2900244750UL, 1670772034, pool) &&
+                !ModSpawns.SpecialPoints(9000000000UL, 1670772033, pool), "Reviewed fixed slots");
             pool[0].AllowedPlayers = pool[1].AllowedPlayers;
-            Assert(!ModSpawns.ExtraPoints(workshop, pool), "Reject repeated slot");
+            Assert(!ModSpawns.SpecialPoints(2900244750UL, 1670772033, pool), "Reject repeated slot");
+            pool[0].AllowedPlayers = ModAllowPlayerMask.PlayerOne;
             for (int n = 9; n <= 16; ++n)
             {
                 for (int count = 8; count < n; count++)
                 {
                     var pos = new UnityEngine.Vector3[n];
-                    var rot = Enumerable.Repeat(UnityEngine.Quaternion.identity, n).ToArray();
-                    for (int j = 0; j < count; j++) pos[j] = new UnityEngine.Vector3(j * 3, 1, 3);
+                    var rot = new UnityEngine.Quaternion[n];
+                    for (int j = 0; j < count; j++)
+                    {
+                        pos[j] = new UnityEngine.Vector3(j * 3, 1, 3);
+                        rot[j] = UnityEngine.Quaternion.identity;
+                    }
                     var original = pos.Take(count).ToArray();
-                    ModSpawns.Nearby(count, pos, rot, (from, p) => p.z > 3);
+                    ModSpawns.Nearby(pos, rot, false, (from, p) => p.z > 3);
                     Assert(pos.Take(count).SequenceEqual(original) && pos.Distinct().Count() == n &&
                         pos.Skip(count).All(p => p.z > 3), "Only safe adjacent points");
-                    ModSpawns.Nearby(count, pos, rot, (from, p) => false);
-                    Assert(pos.Skip(count).All(p => original.Contains(p)), "Fallback keeps authored floor");
+                    Array.Clear(rot, count, n - count);
+                    ModSpawns.Nearby(pos, rot, true, (from, p) => from.x != 0);
+                    for (int j = count; j < n; ++j)
+                        Assert(pos[j] == original[j % 8] + (j == 8 ? UnityEngine.Vector3.zero : UnityEngine.Vector3.right),
+                            "Stay near the paired start, even when only its landing is blocked");
                 }
+                var stacked = new UnityEngine.Vector3[n];
+                var facing = Enumerable.Repeat(UnityEngine.Quaternion.identity, n).ToArray();
+                ModSpawns.Nearby(stacked, facing, false, (from, p) => true);
+                Assert(stacked.Take(8).All(p => p == UnityEngine.Vector3.zero) && stacked.Distinct().Count() == n - 7,
+                    "Extra seats spread around a shared point at the origin");
+                stacked[0] = new UnityEngine.Vector3(100, 1, 2);
+                facing[8] = default;
+                if (n > 9) stacked[9] = stacked[0] + UnityEngine.Vector3.right;
+                ModSpawns.Nearby(stacked, facing, true, (from, p) => true);
+                Assert(stacked[8] == stacked[0] + (n > 9 ? UnityEngine.Vector3.left : UnityEngine.Vector3.right),
+                    "Fill an unassigned hole without colliding with a later assigned position");
                 for (int shuffle = 0; shuffle < 8; shuffle++)
                 {
                     var ledge = new UnityEngine.Vector3[n];
@@ -404,17 +418,19 @@ namespace GameJam.MorePlayers
                         for (int i = 0; i < n; i++)
                             Assert(ModPlayerSpawn.FilterSpawnPointsPlayerIndex(i, points).Count == 1, "Seat " + i);
                     }
-                    Assert(ModPlayerSpawn.FilterSpawnsForPlayerCount(n, individual).Count == (n <= 11 ? 11 : 0),
-                        "Do not reuse independent starts");
+                    Assert(ModPlayerSpawn.FilterSpawnsForPlayerCount(n, individual).Count == 11 &&
+                        ModPlayerSpawn.FilterSpawnsForPlayerCount(n, pool).Count == 8,
+                        "Retain authored independent and reserved starts before filling gaps");
                     var respawn = Point(false);
                     respawn.SpawnUsageType = ModSpawnUsageType.Respawn;
                     var reserved = Point(false);
                     reserved.AllowedPlayers = ModAllowPlayerMask.PlayerOne;
-                    Assert(!ModSpawns.CanStart(new[] { line, reserved }.ToList(), n), "Do not bypass dedicated starts");
+                    Assert(ReferenceEquals(ModPlayerSpawn.FilterSpawnPointsPlayerIndex(n - 1, pool).Single(), pool[n - 9]),
+                        "Pair a restricted respawn with its original seat");
                     reserved.SpawnUsageType = ModSpawnUsageType.Respawn;
                     var mixed = new[] { respawn, reserved }.ToList();
                     Assert(ReferenceEquals(ModPlayerSpawn.FilterSpawnPointsPlayerIndex(n - 1, mixed).Single(), respawn),
-                        "Only unrestricted respawns are available to extra seats");
+                        "Prefer unrestricted respawns over reserved points");
                     var start = Enumerable.Range(0, n).Select(i => UnityEngine.Vector3.right * (6f * i / (n - 1))).ToArray();
                     ModSpawns.Stagger(line, start, UnityEngine.Vector3.forward, p => p.x < 5f);
                     Assert(start.All(p => p.z == 0), "One blocked landing cancels the entire second row");
@@ -440,7 +456,7 @@ namespace GameJam.MorePlayers
                 size.Invoke(null, new object[] { 0 });
             }
             Assert(ModPlayerSpawn.FilterSpawnsForPlayerCount(16, shared).Count == 0, "Native filter outside editor match");
-            System.Console.WriteLine("PASS 9-16 editor spawn masks, respawns, independent limits and safe staggered lines");
+            System.Console.WriteLine("PASS 9-16 editor masks, paired respawns, missing starts, revision guards and staggered lines");
         }
 
         static void TestSpeedTransition()
