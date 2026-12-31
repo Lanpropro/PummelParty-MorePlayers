@@ -17,7 +17,7 @@ namespace GameJam.MorePlayers
             get
             {
                 if (!Plugin.BoardTest ||
-                    GameManager.partyGameMode != PartyGameMode.BoardGame ||
+                    !LobbyRules.SupportedMode ||
                     GameManager.PlayerCount != Plugin.MatchSize || !Plugin.SupportsSize(Plugin.MatchSize)) return false;
                 if (Plugin.FriendsMatch) return true;
                 if (!NetSystem.IsServer || NetSystem.PlayerCount != 1) return false;
@@ -124,8 +124,12 @@ namespace GameJam.MorePlayers
                 {
                     if (!NativeLobby.FriendEnabled(game)) continue;
                 }
-                else if (game.IsWorkshopNotInternal ? !LobbyRules.IncludeWorkshop || FriendGames.Revision(game.MinigameID) == 0
-                                                   : !game.GetIsActive()) continue;
+                else if (game.IsWorkshopNotInternal)
+                {
+                    bool include = LobbyRules.MinigamesOnly ? game.GetIsActive() : LobbyRules.IncludeWorkshop;
+                    if (!include || FriendGames.Revision(game.MinigameID) == 0) continue;
+                }
+                else if (!game.GetIsActive()) continue;
                 if (!ids.Add(game.MinigameID)) continue;
                 pool.Add(game);
                 GameManager.PossibleMinigameIDs.Add(game.MinigameID);

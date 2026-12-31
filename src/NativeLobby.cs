@@ -166,9 +166,7 @@ namespace GameJam.MorePlayers
                 friends = multiplayer;
                 if (multiplayer) LobbyRules.ResetMode();
                 else friendGames.Clear();
-                var mode = ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.GameMode];
-                mode.SetInteractable(!multiplayer);
-                ShowMode(mode);
+                RefreshMode();
                 lobby.UpdateAddAIButton();
             }
             if (!NetSystem.IsServer && Time.realtimeSinceStartup >= nextLimitCheck && GameManager.CurrentLobby != 0)
@@ -211,12 +209,12 @@ namespace GameJam.MorePlayers
             else Plugin.Notify("Steam 未能调整房间人数，请稍后再试");
         }
 
-        // Reuse the locked board-mode arrows for a session-local source choice.
-        // Do not change the active ruleset or network game mode.
-        internal static void ShowMode(LobbyOptionTab tab)
+        internal static void RefreshMode()
         {
+            var tab = ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.GameMode];
+            tab.SetInteractable(NetSystem.IsServer);
             var label = (TMP_Text)OptionText.GetValue(tab);
-            label.text = friends == true ? "好友 · 棋盘" : LobbyRules.DuoMode ? "双人连动" :
+            label.text = LobbyRules.MinigamesOnly ? "纯小游戏" : friends == true ? "好友 · 棋盘" : LobbyRules.DuoMode ? "双人连动" :
                 LobbyRules.IncludeWorkshop ? "棋盘 + 工坊" : "棋盘 · 原版";
         }
 

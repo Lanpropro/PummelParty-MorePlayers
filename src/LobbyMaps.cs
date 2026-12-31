@@ -73,7 +73,8 @@ namespace GameJam.MorePlayers
             {
                 // SetLobbyOption(Map) would request a temporary download or substitute map 0.
                 GameManager.CurMap = null;
-                ui.SetLobbyOption(LobbyOption.GameMode, (ulong)PartyGameMode.BoardGame);
+                ui.SetLobbyOption(LobbyOption.GameMode, (ulong)GameManager.partyGameMode);
+                NativeLobby.RefreshMode();
                 ((LobbyOptionTab[])Tabs.GetValue(ui))[(int)LobbyOption.Map].SetOption(id);
                 ui.mapLoadingSpinner.SetActive(false);
             }
@@ -106,6 +107,8 @@ namespace GameJam.MorePlayers
         // SetLobbyMemberData is per Steam account. Acknowledgements must match the current
         // map revision AND settings, so a previous ready flag cannot approve a different map.
         internal static string Settings(Lobby lobby, uint revision) =>
+            lobby.GetLobbyOption(LobbyOption.GameMode) == (ulong)PartyGameMode.MinigamesOnly
+            ? $"mini/{LobbyRules.TeamCount}/{lobby.GetLobbyOption(LobbyOption.MinigameCount)}" :
             $"{lobby.GetLobbyOption(LobbyOption.Map)}/{revision}/{LobbyRules.TeamCount}/" +
             $"{lobby.GetLobbyOption(LobbyOption.TurnCount)}/{lobby.GetLobbyOption(LobbyOption.WinningRelics)}/" +
             $"{lobby.GetLobbyOption(LobbyOption.MaxTurnLength)}";
@@ -113,6 +116,7 @@ namespace GameJam.MorePlayers
         internal static string Difference(ulong id, uint revision, string expected, string actual)
         {
             if (actual == expected) return null;
+            if (expected.StartsWith("mini/", StringComparison.Ordinal)) return "正在等待玩家确认纯小游戏模式和局数…";
             if (id > 256 && !string.IsNullOrEmpty(actual) && actual.StartsWith(id + "/", StringComparison.Ordinal))
             {
                 if (actual.StartsWith(id + "/0/", StringComparison.Ordinal))
@@ -133,9 +137,14 @@ namespace GameJam.MorePlayers
 
         private static string Check(Lobby lobby, bool publish)
         {
-            ulong id = lobby.GetLobbyOption(LobbyOption.Map);
-            var map = Resolve(id);
-            uint revision = ReferenceEquals(GameManager.CurMap, map) ? Revision(map) : 0;
+            if (!LobbyRules.ModeReady(lobby)) return "正在同步游戏模式和局数…";
+            ulong id = LobbyRules.MinigamesOnly ? 0 : lobby.GetLobbyOption(LobbyOption.Map);
+            uint revision = 1;
+            if (!LobbyRules.MinigamesOnly)
+            {
+                var map = Resolve(id);
+                revision = ReferenceEquals(GameManager.CurMap, map) ? Revision(map) : 0;
+            }
             var room = (CSteamID)GameManager.CurrentLobby;
             string expected = Settings(lobby, revision);
             // A guest can receive lobby options before the owner's Steam metadata.
@@ -177,7 +186,14 @@ namespace GameJam.MorePlayers
             if (!force && issue == message) return;
             if (issue != null) ((TMP_Text)Description.GetValue(lobby.UIController)).text = issue;
             else if (message != null)
-                lobby.UIController.SetLobbyOption(LobbyOption.Map, lobby.GetLobbyOption(LobbyOption.Map));
+            {
+                if (LobbyRules.MinigamesOnly)
+                {
+                    lobby.UIController.SetLobbyOption(LobbyOption.GameMode, (ulong)PartyGameMode.MinigamesOnly);
+                    NativeLobby.RefreshMode();
+                }
+                else lobby.UIController.SetLobbyOption(LobbyOption.Map, lobby.GetLobbyOption(LobbyOption.Map));
+            }
             message = issue;
             lobby.UpdateAddAIButton();
         }

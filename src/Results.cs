@@ -42,7 +42,7 @@ namespace GameJam.MorePlayers
                 Array.Resize(ref ___m_solosGoldPerPlacement, Plugin.MatchSize);
         }
 
-        private static void Expand<T>(ref T[] cards, int count) where T : Component
+        internal static void Expand<T>(ref T[] cards, int count) where T : Component
         {
             int first = cards.Length;
             if (first >= count) return;
@@ -101,9 +101,10 @@ namespace GameJam.MorePlayers
 
         [HarmonyPrefix, HarmonyPatch(typeof(UIMinigameResultScreen), "Awake")]
         private static void Cards(UIMinigameResultScreen __instance, ref UIMinigameResultsPlayerResult[] ___m_playerResultsUI,
-            ref UIMinigameResultsTeamResult[] ___m_teamResultsUI)
+            ref UIMinigameResultsTeamResult[] ___m_teamResultsUI, ref int[] ___m_minigameOnlyModeScores)
         {
             if (!Plugin.BoardTest) return;
+            MinigameOnlyScores.ExpandPoints(ref ___m_minigameOnlyModeScores);
             int n = Plugin.MatchSize;
             Array.Resize(ref __instance.offsetScale, n);
             __instance.offsetScale[n - 1] = new ResultUIOffsetScale { offset = Vector2.zero, scale = Vector3.one };

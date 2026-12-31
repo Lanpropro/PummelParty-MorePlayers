@@ -14,6 +14,8 @@ namespace GameJam.MorePlayers
         internal static int TeamCount { get; private set; }
         internal static bool IncludeWorkshop { get; private set; }
         internal static bool DuoMode { get; private set; }
+        internal static bool MinigamesOnly => GameManager.partyGameMode == PartyGameMode.MinigamesOnly;
+        internal static bool SupportedMode => MinigamesOnly || GameManager.partyGameMode == PartyGameMode.BoardGame;
 
         internal static void ResetMode()
         {
@@ -22,14 +24,14 @@ namespace GameJam.MorePlayers
 
         private static int MaxTeams => Math.Min(8, GameManager.GetGameTeamCount());
         private static readonly LobbyOption[] TurnOptions =
-            { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength };
+            { LobbyOption.TurnCount, LobbyOption.WinningRelics, LobbyOption.MaxTurnLength, LobbyOption.MinigameCount };
         private static TMP_Text teamText;
         private static bool initialized, changing;
         private static MapDetails oldMap;
         private static PartyGameMode oldMode;
         private static int oldTeamMode;
         private static ulong[] oldOptions;
-        private static int oldTurns, oldRelics;
+        private static int oldTurns, oldRelics, oldMinigames;
         private static float oldLength;
 
         internal static void Initialize(Lobby lobby, TMP_Text label)
@@ -39,17 +41,19 @@ namespace GameJam.MorePlayers
             oldTeamMode = GameManager.TeamMode;
             oldOptions = (ulong[])GameManager.lobbyOptions.Clone();
             oldTurns = GameManager.TurnCount;
+            oldMinigames = GameManager.MinigameModeCount;
             oldRelics = GameManager.WinningRelics;
             oldLength = GameManager.TurnLength;
             initialized = true;
             teamText = label;
             LobbyMaps.Reset();
-            lobby.UIController.SetLobbyOption(LobbyOption.GameMode, (ulong)PartyGameMode.BoardGame);
+            if (NetSystem.IsServer) SetOption(lobby, LobbyOption.GameMode, (ulong)PartyGameMode.BoardGame);
+            else SyncMode(lobby, true);
             SyncTurns(lobby, true);
             ulong requested = lobby.GetLobbyOption(LobbyOption.Map);
             ulong map = NetSystem.IsServer ? LobbyMaps.Initial(requested) : requested;
             if (map != requested) SetOption(lobby, LobbyOption.Map, map);
-            else LobbyMaps.Apply(lobby, map);
+            else if (!MinigamesOnly) LobbyMaps.Apply(lobby, map);
             lobby.UIController.SetLobbyOption(LobbyOption.TeamMode, 0);
             if (!NetSystem.IsServer) return;
             if (lobby.GetLobbyOption(LobbyOption.TeamMode) != 0) SetOption(lobby, LobbyOption.TeamMode, 0);
@@ -62,6 +66,8 @@ namespace GameJam.MorePlayers
             GameManager.partyGameMode = oldMode;
             GameManager.TeamMode = oldTeamMode;
             GameManager.TurnCount = oldTurns;
+            GameManager.MinigameModeCount = oldMinigames;
+            GameManager.lobbyOptions[(int)LobbyOption.GameMode] = oldOptions[(int)LobbyOption.GameMode];
             GameManager.WinningRelics = oldRelics;
             GameManager.TurnLength = oldLength;
             GameManager.lobbyOptions[(int)LobbyOption.Map] = oldOptions[(int)LobbyOption.Map];
@@ -84,6 +90,7 @@ namespace GameJam.MorePlayers
             switch (option)
             {
                 case LobbyOption.TurnCount: return GameManager.PossibleTurnCounts.Length;
+                case LobbyOption.MinigameCount: return GameManager.PossibleMinigameCounts.Length;
                 case LobbyOption.WinningRelics: return GameManager.PossibleWinningRelics.Length;
                 case LobbyOption.MaxTurnLength: return GameManager.PossibleTurnLengthsSeconds.Length;
                 default: return 0;
@@ -120,8 +127,28 @@ namespace GameJam.MorePlayers
             if (!NetSystem.IsServer) FriendGames.Refresh();
         }
 
+        private static void SyncMode(Lobby lobby, bool force)
+        {
+            ulong mode = lobby.GetLobbyOption(LobbyOption.GameMode);
+            if (mode > (ulong)PartyGameMode.MinigamesOnly || (!force && mode == (ulong)GameManager.partyGameMode)) return;
+            lobby.UIController.SetLobbyOption(LobbyOption.GameMode, mode);
+            GameManager.lobbyOptions[(int)LobbyOption.GameMode] = mode;
+            NativeLobby.RefreshMode();
+        }
+
+        internal static bool ModeReady(Lobby lobby)
+        {
+            if (!SupportedMode || lobby.GetLobbyOption(LobbyOption.GameMode) != (ulong)GameManager.partyGameMode) return false;
+            if (!MinigamesOnly) return true;
+            ulong index = lobby.GetLobbyOption(LobbyOption.MinigameCount);
+            return index < (ulong)GameManager.PossibleMinigameCounts.Length &&
+                GameManager.MinigameModeCount == GameManager.PossibleMinigameCounts[index];
+        }
+
         internal static bool GuestReady(Lobby lobby)
         {
+            if (!ModeReady(lobby)) return false;
+            if (MinigamesOnly) return true;
             var map = LobbyMaps.Resolve(lobby.GetLobbyOption(LobbyOption.Map));
             return !ReferenceEquals(map, null) && ReferenceEquals(map, GameManager.CurMap) &&
                 (!map.IsWorkshopNotInternal || LobbyMaps.Ready(lobby));
@@ -131,10 +158,11 @@ namespace GameJam.MorePlayers
         internal static void SyncGuest(Lobby lobby)
         {
             if (!initialized) return;
+            SyncMode(lobby, false);
             SyncTurns(lobby, false);
             ulong map = lobby.GetLobbyOption(LobbyOption.Map);
-            if (GameManager.lobbyOptions[(int)LobbyOption.Map] != map ||
-                !ReferenceEquals(GameManager.CurMap, LobbyMaps.Resolve(map)))
+            if (!MinigamesOnly && (GameManager.lobbyOptions[(int)LobbyOption.Map] != map ||
+                !ReferenceEquals(GameManager.CurMap, LobbyMaps.Resolve(map))))
                 LobbyMaps.Apply(lobby, map);
             GameManager.lobbyOptions[(int)LobbyOption.TeamMode] = lobby.GetLobbyOption(LobbyOption.TeamMode);
             int count = 0;
@@ -173,16 +201,25 @@ namespace GameJam.MorePlayers
             return next == 0 ? 0 : next + 1;
         }
 
+        // The first two options use the native game modes. The last two are host-with-bots variants.
+        internal static int NextMode(bool friends, bool right)
+        {
+            int current = MinigamesOnly ? 1 : IncludeWorkshop ? 2 : DuoMode ? 3 : 0;
+            int choices = friends ? 2 : 4;
+            return (current + (right ? 1 : choices - 1)) % choices;
+        }
+
         internal static void Change(Lobby lobby, LobbyOptionTab tab, bool right)
         {
             if (tab.lobbyOption == LobbyOption.GameMode)
             {
-                if (NetSystem.PlayerCount != 1) return;
-                int mode = IncludeWorkshop ? 1 : DuoMode ? 2 : 0;
-                mode = (mode + (right ? 1 : 2)) % 3;
-                IncludeWorkshop = mode == 1;
-                DuoMode = mode == 2;
-                NativeLobby.ShowMode(tab);
+                int mode = NextMode(NetSystem.PlayerCount > 1, right);
+                IncludeWorkshop = mode == 2;
+                DuoMode = mode == 3;
+                var native = mode == 1 ? PartyGameMode.MinigamesOnly : PartyGameMode.BoardGame;
+                SetOption(lobby, LobbyOption.GameMode, (ulong)native);
+                NativeLobby.RefreshMode();
+                LobbyMaps.Tick(lobby, true);
                 lobby.UpdateAddAIButton();
                 return;
             }
@@ -214,8 +251,7 @@ namespace GameJam.MorePlayers
 
         internal static bool CanStart(Lobby lobby)
         {
-            if (GameManager.partyGameMode != PartyGameMode.BoardGame ||
-                !LobbyMaps.Ready(lobby)) return false;
+            if (!ModeReady(lobby) || !LobbyMaps.Ready(lobby)) return false;
             if (TeamCount == 0) return !DuoMode && GameManager.PlayingSoloMode;
             if (!GameManager.PlayingTeamMode || TeamCount < 2 || TeamCount > MaxTeams ||
                 GameManager.GetActiveGameTeamCount() != TeamCount) return false;

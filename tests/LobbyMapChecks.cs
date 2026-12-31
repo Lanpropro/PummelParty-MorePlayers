@@ -69,8 +69,8 @@ namespace GameJam.MorePlayers
                 CheckOption(lobby, values, LobbyOption.TurnCount, "PossibleTurnCounts", new int[6]);
                 CheckOption(lobby, values, LobbyOption.WinningRelics, "PossibleWinningRelics", new int[9]);
                 CheckOption(lobby, values, LobbyOption.MaxTurnLength, "PossibleTurnLengthsSeconds", new float[8]);
-                Check(!LobbyRules.IsTurnOption(LobbyOption.MaxPlayers) &&
-                    !LobbyRules.IsTurnOption(LobbyOption.MinigameCount), "Unrelated lobby controls");
+                Check(!LobbyRules.IsTurnOption(LobbyOption.MaxPlayers), "Unrelated lobby controls");
+                CheckModes(lobby, values);
             }
             finally
             {
@@ -78,6 +78,51 @@ namespace GameJam.MorePlayers
                 GameManager.CurMap = selected;
             }
             System.Console.WriteLine("PASS board IDs, reordered or missing workshop maps, exact member acknowledgements and 23 rule choices");
+        }
+
+        private static void CheckModes(Lobby lobby, ulong[] values)
+        {
+            var mode = GameManager.partyGameMode;
+            int count = GameManager.MinigameModeCount;
+            var field = AccessTools.Field(typeof(GameManager), "PossibleMinigameCounts");
+            var original = field.GetValue(null);
+            try
+            {
+                var choices = new[] { 10, 15, 20, 25, 30 };
+                var option = LobbyOption.MinigameCount;
+                field.SetValue(null, choices);
+                GameManager.partyGameMode = PartyGameMode.BoardGame;
+                Check(LobbyRules.NextMode(true, true) == 1 && LobbyRules.NextMode(true, false) == 1 &&
+                    LobbyRules.NextMode(false, true) == 1, "Host cannot select minigames only");
+                string board = LobbyMaps.Settings(lobby, 25);
+                values[(int)LobbyOption.GameMode] = (ulong)PartyGameMode.MinigamesOnly;
+                Check(!LobbyRules.ModeReady(lobby), "Stale board mode accepted");
+                GameManager.partyGameMode = PartyGameMode.MinigamesOnly;
+                GameManager.CurMap = null;
+                Check(LobbyRules.NextMode(true, true) == 0 && LobbyRules.NextMode(true, false) == 0 &&
+                    LobbyRules.NextMode(false, true) == 2, "Mode arrows");
+                CheckOption(lobby, values, option, "PossibleMinigameCounts", choices);
+                for (int i = 0; i < choices.Length; i++)
+                {
+                    values[(int)option] = (ulong)i;
+                    GameManager.MinigameModeCount = choices[i];
+                    string games = LobbyMaps.Settings(lobby, 0);
+                    Check(games != board && games == LobbyMaps.Settings(lobby, 25) &&
+                        LobbyMaps.Acknowledge(0, 1, games, board) == "pending" &&
+                        LobbyRules.GuestReady(lobby), "Pure mode should ignore missing board and board revision");
+                    GameManager.MinigameModeCount++;
+                    Check(!LobbyRules.GuestReady(lobby), "Stale minigame count accepted");
+                }
+                values[(int)option] = 5;
+                Check(!LobbyRules.GuestReady(lobby), "Invalid minigame count accepted");
+                System.Console.WriteLine("PASS minigames only, host arrows, all 5 counts, stale setting rejection and no map requirement");
+            }
+            finally
+            {
+                GameManager.partyGameMode = mode;
+                GameManager.MinigameModeCount = count;
+                field.SetValue(null, original);
+            }
         }
 
         private static void CheckOption(Lobby lobby, ulong[] values, LobbyOption option, string name, Array choices)

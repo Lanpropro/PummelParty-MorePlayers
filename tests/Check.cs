@@ -173,7 +173,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 145 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 152 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -182,10 +182,20 @@ namespace GameJam.MorePlayers
                     patches.Contains(AccessTools.Method(typeof(UnlocksManager), "AddMinigameWin")), "Result hooks");
                 Assert(patches.Contains(AccessTools.Method(typeof(Lobby), "RPCStartCountdown")) &&
                     RosterLock.Targets().Count() == 10 && RosterLock.Targets().All(patches.Contains), "Guest countdown and roster");
+                Assert(patches.Contains(AccessTools.Method(typeof(GameBoardController), "Update")) &&
+                    patches.Contains(AccessTools.Method(typeof(GameBoardController), "SetMinigameOnlyNextMinigame")) &&
+                    patches.Contains(AccessTools.Method(typeof(MinigameOnlySceneController), "Start")) &&
+                    patches.Contains(AccessTools.Method(typeof(MinigameOnlySceneController), "SetNextMinigame")) &&
+                    patches.Contains(AccessTools.Method(typeof(MinigameOnlySceneController), "SetTime")) &&
+                    patches.Contains(AccessTools.Method(typeof(MinigamesOnlyPodium), "SetTeam")) &&
+                    patches.Contains(AccessTools.Method(typeof(EndScreenManager), "SpawnSoloPlayers")) &&
+                    patches.Any(m => m.Name == "MoveNext" && m.DeclaringType.Name.Contains("<UpdateScores>")),
+                    "Missing minigames-only hooks");
                 GuestJoinChecks.Run();
                 LobbyNameChecks.Run();
                 FriendRulesChecks.Run();
                 FriendGameChecks.Run();
+                MinigameOnlyScoreChecks.Run();
                 DuoDamageChecks.Run();
                 DuoTurnChecks.Run();
             MoreTeamsChecks.Run();
@@ -922,6 +932,27 @@ namespace GameJam.MorePlayers
                 !LobbyOnly.Allow(AccessTools.Method(typeof(Lobby), "LoadLevel")), "Guest loading authority");
             Plugin.CancelBoard();
             Assert(!Plugin.FriendsMatch && !Plugin.BoardTest && Plugin.MatchSize == 0 && RosterLock.Editable(), "Guest cancel");
+            var miniOptions = new NetArray<ulong>(8);
+            miniOptions.GetData()[(int)LobbyOption.GameMode] = (ulong)PartyGameMode.MinigamesOnly;
+            Assign("lobby_options", miniOptions);
+            var countField = AccessTools.Field(typeof(GameManager), "PossibleMinigameCounts");
+            var oldCounts = countField.GetValue(null);
+            int oldCount = GameManager.MinigameModeCount;
+            GameManager.CurMap = null;
+            GameManager.partyGameMode = PartyGameMode.MinigamesOnly;
+            countField.SetValue(null, new[] { 10, 15, 20, 25, 30 });
+            GameManager.MinigameModeCount = 20;
+            Assert(!SessionHooks.GuestStart(lobby, host), "Stale pure lobby count accepted");
+            GameManager.MinigameModeCount = 10;
+            Assert(SessionHooks.GuestStart(lobby, host) && Plugin.FriendsMatch && Plugin.MatchSize == 16 &&
+                Plugin.BoardTest && !HostSpeed.CanChange, "Pure countdown with 16th guest and no board");
+            Plugin.CancelBoard();
+            GameManager.partyGameMode = PartyGameMode.BoardGame;
+            GameManager.CurMap = map;
+            GameManager.MinigameModeCount = oldCount;
+            countField.SetValue(null, oldCounts);
+            Assign("lobby_options", new NetArray<ulong>(8));
+            System.Console.WriteLine("PASS pure minigame countdown on client seat 16, no map, stale count, cancellation");
             statusField.SetValue(null, NetSystemStatus.Hosting);
             myPlayer.SetValue(null, player);
             pluginField.SetValue(null, null);

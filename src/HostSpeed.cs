@@ -19,7 +19,8 @@ namespace GameJam.MorePlayers
         internal static float Selected => Rates[index];
         internal static int Index => index;
         internal static int Count => Rates.Length;
-        internal static bool CanChange => Plugin.BoardTest && Plugin.SupportsSize(Plugin.MatchSize) && NetSystem.IsServer &&
+        internal static bool CanChange => Plugin.BoardTest && GameManager.partyGameMode == PartyGameMode.BoardGame &&
+            Plugin.SupportsSize(Plugin.MatchSize) && NetSystem.IsServer &&
             GameManager.Board != null && GameManager.Minigame == null;
 
         internal static bool CanAccelerate(GameBoardState board, bool bot, BoardPlayerState state, bool challenge = false)
@@ -148,6 +149,7 @@ namespace GameJam.MorePlayers
 
         internal static void Tick()
         {
+            if (GameManager.partyGameMode != PartyGameMode.BoardGame) return;
             if (speedHint != null && speedHint.gameObject.activeSelf && Time.unscaledTime >= hideHintAt)
                 speedHint.gameObject.SetActive(false);
             var board = GameManager.Board;

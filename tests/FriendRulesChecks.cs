@@ -61,6 +61,12 @@ namespace GameJam.MorePlayers
                 Set(typeof(GameManager), "rand", new Random(42));
                 Set(typeof(GameManager), "LocalPlayedMinigameList", new List<MinigameDefinition>());
                 CheckRotation(game, mod);
+                GameManager.partyGameMode = PartyGameMode.MinigamesOnly;
+                GameManager.SelectPossibleMinigamesThisGame();
+                Check(ReferenceEquals(GameManager.GetRandomMinigame(), game), "Pure minigame draw");
+                Check(!HostSpeed.CanChange, "No board speed in pure minigame mode");
+                HostSpeed.Tick();
+                CheckRounds(game);
                 NativeLobby.SetFriendGame(1, game.MinigameID);
             }
             finally
@@ -68,6 +74,59 @@ namespace GameJam.MorePlayers
                 MinigameEntry.ResetRotation();
                 FriendGames.Reset();
                 while (restore.Count != 0) restore.Pop()();
+            }
+        }
+
+        private static ActionSetupMinigameOnlyLobby preview;
+
+        private static bool CapturePreview(BoardAction newAction)
+        {
+            preview = (ActionSetupMinigameOnlyLobby)newAction;
+            return false;
+        }
+
+        private static void CheckRounds(MinigameDefinition game)
+        {
+            int saved = GameManager.MinigameModeCount;
+            var board = (GameBoardController)FormatterServices.GetUninitializedObject(typeof(GameBoardController));
+            GC.SuppressFinalize(board);
+            var turn = AccessTools.Field(typeof(GameBoardController), "curTurnNum");
+            var next = AccessTools.Method(typeof(GameBoardController), "SetMinigameOnlyNextMinigame");
+            var harness = new Harmony("gamejam.moreplayers.offline.preview");
+            harness.Patch(AccessTools.Method(typeof(GameBoardController), "QueueAction"),
+                prefix: new HarmonyMethod(typeof(FriendRulesChecks), nameof(CapturePreview)));
+            ulong Next(int completed)
+            {
+                preview = null;
+                turn.SetValue(board, completed);
+                next.Invoke(board, null);
+                return preview.MinigameID;
+            }
+            try
+            {
+                foreach (int count in new[] { 10, 15, 20, 25, 30 })
+                {
+                    GameManager.MinigameModeCount = count;
+                    for (int played = 0; played < count; ++played)
+                    {
+                        Check(played + 1 < MinigameOnlyRounds.FinalPreview() &&
+                            Next(played) == game.MinigameID, "Missing playable round");
+                    }
+                    Check(count + 1 == MinigameOnlyRounds.FinalPreview(), "Final preview off by one");
+                    game.enabled = false;
+                    Check(Next(count) == game.MinigameID &&
+                        GameManager.MinigameModeCount == count, "Final scoreboard consumed a draw");
+                    Check(Next(1) == 0 && GameManager.MinigameModeCount == 1,
+                        "Disabled fallback outside selected games");
+                    game.enabled = true;
+                }
+                System.Console.WriteLine("PASS 100 minigames-only selections, finish preview and failed preload without random fallback");
+            }
+            finally
+            {
+                harness.UnpatchSelf();
+                GameManager.MinigameModeCount = saved;
+                preview = null;
             }
         }
 

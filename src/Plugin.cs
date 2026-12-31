@@ -240,7 +240,6 @@ namespace GameJam.MorePlayers
             var lobby = GameManager.LobbyController;
             if (!CanHostMatch(lobby) || !lobby.UIController.MultiplayerLobbyWindow.Visible ||
                 GameManager.PlayerCount != lobby.GetActiveCount() || GameManager.TurnSaveToLoad != null ||
-                GameManager.partyGameMode != PartyGameMode.BoardGame ||
                 !LobbyRules.CanStart(lobby) ||
                 !SteamManager.Initialized || GameManager.CurrentLobby == 0) return false;
             for (int i = 0; i < GameManager.PlayerCount; i++)
@@ -259,19 +258,20 @@ namespace GameJam.MorePlayers
             MinigameEntry.ResetRotation();
             BoardTest = true;
             GameManager.SelectPossibleMinigamesThisGame();
+            if ((FriendsMatch || LobbyRules.MinigamesOnly) && GameManager.PossibleMinigameIDs.Count == 0)
+            {
+                CancelBoard();
+                Notify("当前没有可用小游戏，请在「游戏规则组」中选择。工坊需全员安装同版。");
+                return false;
+            }
             if (FriendsMatch)
             {
-                if (GameManager.PossibleMinigameIDs.Count == 0)
-                {
-                    CancelBoard();
-                    Notify("当前没有可用小游戏，请在「游戏规则组」中选择。工坊需全员安装同版。");
-                    return false;
-                }
                 lobby.SendRPC("RPCSetPossibleMinigameIDs", NetRPCDelivery.RELIABLE_ORDERED,
                     GameManager.PossibleMinigameIDs.ToArray());
                 GameManager.HasPossibleMinigamesChanged = false;
             }
-            instance.Logger.LogInfo($"Board test: {NetSystem.PlayerCount} humans + {MatchSize - NetSystem.PlayerCount} bots on {GameManager.CurMap.sceneName}, team mode={GameManager.TeamMode}");
+            string mode = LobbyRules.MinigamesOnly ? $"minigames only x{GameManager.MinigameModeCount}" : GameManager.CurMap.sceneName;
+            instance.Logger.LogInfo($"Match: {NetSystem.PlayerCount} humans + {MatchSize - NetSystem.PlayerCount} bots on {mode}, team mode={GameManager.TeamMode}");
             return true;
         }
 
