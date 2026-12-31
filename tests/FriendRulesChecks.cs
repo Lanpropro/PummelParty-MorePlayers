@@ -58,13 +58,62 @@ namespace GameJam.MorePlayers
                 GameManager.SelectPossibleMinigamesThisGame();
                 Check(queued.Count == 1 && ReferenceEquals(queued[0], game) &&
                     GameManager.PossibleMinigameIDs[0] == game.MinigameID, "Late change removes missing workshop game");
+                Set(typeof(GameManager), "rand", new Random(42));
+                Set(typeof(GameManager), "LocalPlayedMinigameList", new List<MinigameDefinition>());
+                CheckRotation(game, mod);
                 NativeLobby.SetFriendGame(1, game.MinigameID);
             }
             finally
             {
+                MinigameEntry.ResetRotation();
                 FriendGames.Reset();
                 while (restore.Count != 0) restore.Pop()();
             }
+        }
+
+        private static void CheckRotation(MinigameDefinition first, MinigameDefinition mod)
+        {
+            var pool = (List<MinigameDefinition>)AccessTools.Field(typeof(GameManager),
+                "m_possibleMinigamesThisGameMasterList").GetValue(null);
+            var games = new List<MinigameDefinition> { first };
+            foreach (var entry in new[] { (7, "BulletDodge"), (9, "BombKing"), (18, "LaserLeap"),
+                (38, "BarnBrawl"), (39, "SpeedySpotlights") })
+            {
+                var game = (MinigameDefinition)FormatterServices.GetUninitializedObject(typeof(MinigameDefinition));
+                GC.SuppressFinalize(game);
+                AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr").SetValue(game, new IntPtr(entry.Item1));
+                game.minigameID = (ushort)entry.Item1;
+                game.sceneName = entry.Item2 + "_Scene";
+                game.enabled = true;
+                games.Add(game);
+            }
+            foreach (int count in new[] { 6, 3, 2, 1 })
+            {
+                MinigameEntry.ResetRotation();
+                pool.Clear();
+                pool.AddRange(games.GetRange(0, count));
+                pool.Add(first);
+                pool.Add(mod);
+                var recent = new Queue<ulong>();
+                for (int round = 0; round < 10; ++round)
+                {
+                    var seen = new HashSet<ulong>();
+                    for (int i = 0; i < count; ++i)
+                    {
+                        GameManager.RefreshPossibleMinigamesList();
+                        GameManager.LocalPlayedMinigameList.Clear();
+                        var next = GameManager.GetRandomMinigame();
+                        Check(next != null && next != mod && seen.Add(next.MinigameID), "Repeat before pool exhausted");
+                        Check(!recent.Contains(next.MinigameID), "Too soon after cycle boundary");
+                        recent.Enqueue(next.MinigameID);
+                        if (recent.Count > count / 2) recent.Dequeue();
+                    }
+                }
+            }
+            pool.Clear();
+            GameManager.RefreshPossibleMinigamesList();
+            Check(GameManager.GetRandomMinigame() == null, "Empty draw");
+            System.Console.WriteLine("PASS 120 draws with refresh, duplicate IDs, empty and small pools, cycle boundaries");
         }
 
         internal static void Run()

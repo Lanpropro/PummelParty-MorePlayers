@@ -172,27 +172,49 @@ namespace GameJam.MorePlayers
             Debug.Log("[MorePlayers] Prepared " + pool.Count + " minigames for rotation.");
         }
 
+        // Workshop refreshes rebuild both native lists. Keep this match's history by stable ID.
+        private static readonly HashSet<ulong> drawn = new HashSet<ulong>();
+        private static readonly List<ulong> recent = new List<ulong>();
+
+        internal static void ResetRotation()
+        {
+            drawn.Clear();
+            recent.Clear();
+        }
+
         [HarmonyPrefix, HarmonyPatch(typeof(GameManager), "GetRandomMinigame")]
         private static bool Select(ref MinigameDefinition __result, List<MinigameDefinition> ___m_possibleMinigamesThisGame)
         {
             if (!IsTest || !NetSystem.IsServer) return true;
             var remaining = ___m_possibleMinigamesThisGame;
-            if (remaining.Count == 0) GameManager.RefreshPossibleMinigamesList();
-            remaining.RemoveAll(game => !Supported(game) ||
-                (game.isWorkshop && game.minigameControllerPfbPath != "SimpleModController"));
+            GameManager.RefreshPossibleMinigamesList();
+            var ids = new HashSet<ulong>();
+            remaining.RemoveAll(game => !Supported(game) || !game.enabled ||
+                (game.isWorkshop && game.minigameControllerPfbPath != "SimpleModController") ||
+                !ids.Add(game.MinigameID));
             if (remaining.Count == 0)
             {
                 Debug.LogWarning("[MorePlayers] No enabled compatible minigames. Continuing board.");
                 __result = null;
                 return false;
             }
-            var played = GameManager.LocalPlayedMinigameList;
-            int index = GameManager.rand.Next(remaining.Count);
-            if (remaining.Count > 1 && played.Count > 0 && remaining[index] == played[played.Count - 1])
-                index = (index + 1) % remaining.Count;
-            __result = remaining[index];
-            remaining.RemoveAt(index);
-            Debug.Log("[MorePlayers] Selected " + __result.minigameName + ", remaining=" + remaining.Count);
+            int total = remaining.Count;
+            if (drawn.IsSupersetOf(ids)) drawn.Clear();
+            remaining.RemoveAll(game => drawn.Contains(game.MinigameID));
+            // Avoid the last half of the pool across cycles. Relax oldest first if the pool shrank.
+            while (recent.Count > total / 2) recent.RemoveAt(0);
+            var choices = remaining.FindAll(game => !recent.Contains(game.MinigameID));
+            while (choices.Count == 0)
+            {
+                recent.RemoveAt(0);
+                choices = remaining.FindAll(game => !recent.Contains(game.MinigameID));
+            }
+            var selected = choices[GameManager.rand.Next(choices.Count)];
+            drawn.Add(selected.MinigameID);
+            recent.Add(selected.MinigameID);
+            remaining.RemoveAll(game => game.MinigameID == selected.MinigameID);
+            __result = selected;
+            Debug.Log($"[MorePlayers] Selected {selected.minigameName} id={selected.MinigameID}, remaining={remaining.Count}/{total}");
             return false;
         }
 

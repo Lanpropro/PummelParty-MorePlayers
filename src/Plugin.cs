@@ -131,6 +131,7 @@ namespace GameJam.MorePlayers
             if (!Active) return;
             GuestJoin.Reset();
             BoardSupport.RestoreStats();
+            MinigameEntry.ResetRotation();
             HostSpeed.Reset();
             FriendsMatch = false;
             MatchSize = 0;
@@ -255,6 +256,7 @@ namespace GameJam.MorePlayers
             MatchSize = GameManager.PlayerCount;
             FriendsMatch = NetSystem.PlayerCount > 1;
             if (FriendsMatch) FriendGames.Refresh(true);
+            MinigameEntry.ResetRotation();
             BoardTest = true;
             GameManager.SelectPossibleMinigamesThisGame();
             if (FriendsMatch)
@@ -276,6 +278,7 @@ namespace GameJam.MorePlayers
         internal static void CancelBoard()
         {
             if (!BoardTest) return;
+            MinigameEntry.ResetRotation();
             HostSpeed.Reset();
             FriendsMatch = false;
             MatchSize = 0;
