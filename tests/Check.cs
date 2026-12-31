@@ -167,7 +167,7 @@ namespace GameJam.MorePlayers
             try
             {
                 var patches = harmony.GetPatchedMethods().ToArray();
-                Assert(patches.Length == 138 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
+                Assert(patches.Length == 142 && SlotCapacity.Targets().Concat(LobbyOnly.Targets()).All(patches.Contains),
                     "Unexpected Harmony bindings: " + patches.Length);
                 System.Console.WriteLine("PASS Harmony applied to " + patches.Length + " methods in test process");
                 Assert(patches.Contains(AccessTools.Method(typeof(ScoreBoardUI), "CalculateTargetPositions")), "Board paging hook");
@@ -177,6 +177,7 @@ namespace GameJam.MorePlayers
                 Assert(patches.Contains(AccessTools.Method(typeof(Lobby), "RPCStartCountdown")) &&
                     RosterLock.Targets().Count() == 10 && RosterLock.Targets().All(patches.Contains), "Guest countdown and roster");
                 GuestJoinChecks.Run();
+                LobbyNameChecks.Run();
                 DuoDamageChecks.Run();
                 DuoTurnChecks.Run();
             MoreTeamsChecks.Run();
